@@ -419,6 +419,29 @@ fn pane_read_defaults_to_text_format() {
 }
 
 #[test]
+fn pane_copy_mode_jump_request_round_trips_with_viewport_snapshot() {
+    let request = Request {
+        id: "req_jump".into(),
+        method: Method::PaneCopyModeJump(PaneCopyModeJumpParams {
+            pane_id: "w1:p1".into(),
+            viewport_row: 7,
+            viewport_col: 12,
+            revision: 42,
+            offset_from_bottom: 3,
+        }),
+    };
+
+    let json = serde_json::to_value(&request).unwrap();
+    assert_eq!(json["method"], "pane.copy_mode_jump");
+    assert_eq!(json["params"]["viewport_row"], 7);
+    assert_eq!(json["params"]["viewport_col"], 12);
+    assert_eq!(json["params"]["revision"], 42);
+    assert_eq!(json["params"]["offset_from_bottom"], 3);
+    let restored: Request = serde_json::from_value(json).unwrap();
+    assert_eq!(restored, request);
+}
+
+#[test]
 fn pane_current_request_round_trips() {
     let request = Request {
         id: "req_current".into(),

@@ -323,6 +323,11 @@ Its process does not receive `HERDR_PANE_ID`; the underlying tiled pane remains
 available through `HERDR_PLUGIN_CONTEXT_JSON`.
 Opening a popup returns `ui_busy` while Settings, Copy mode, or another Herdr
 modal is active, and `plugin.pane.open` returns an `ok` result after launch.
+A visual picker popup can finish with `pane.copy_mode_jump`, passing the content
+revision from its visible `pane.read`, the matching scroll offset, and a
+zero-based visual row and terminal cell column. Herdr rejects stale coordinates,
+then focuses the source pane and leaves copy mode active at that cell after the
+popup exits.
 
 On Windows, build commands, action commands, and event commands resolve common
 `PATHEXT` shims such as `npm.cmd`, `bun.cmd`, and `pnpm.cmd` when the bare

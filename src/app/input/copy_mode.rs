@@ -76,6 +76,46 @@ impl AppState {
         self.mode = Mode::Copy;
     }
 
+    pub(crate) fn jump_copy_mode_to_visible_cell(
+        &mut self,
+        terminal_runtimes: &TerminalRuntimeRegistry,
+        pane_id: crate::layout::PaneId,
+        viewport_row: u16,
+        viewport_col: u16,
+    ) -> bool {
+        let Some(info) = self.pane_info_by_id(pane_id) else {
+            return false;
+        };
+        let Some(metrics) = self.pane_scroll_metrics(terminal_runtimes, pane_id) else {
+            return false;
+        };
+        if viewport_row >= info.inner_rect.height
+            || viewport_col >= info.inner_rect.width
+            || usize::from(viewport_row) >= metrics.viewport_rows
+        {
+            return false;
+        }
+        let target = crate::pane::TerminalTextPoint {
+            row: viewport_top_row(metrics).saturating_add(u32::from(viewport_row)),
+            col: viewport_col,
+        };
+
+        self.enter_copy_mode(terminal_runtimes);
+        if self
+            .copy_mode
+            .as_ref()
+            .is_none_or(|copy_mode| copy_mode.pane_id != pane_id)
+        {
+            return false;
+        }
+        self.move_copy_cursor_to_absolute(terminal_runtimes, target, false);
+        self.copy_mode.as_ref().is_some_and(|copy_mode| {
+            copy_mode.pane_id == pane_id
+                && copy_mode.cursor_row == viewport_row
+                && copy_mode.cursor_col == viewport_col
+        })
+    }
+
     pub(crate) fn handle_copy_mode_key(
         &mut self,
         terminal_runtimes: &TerminalRuntimeRegistry,

@@ -173,6 +173,7 @@ herdr pane edges [--pane ID|--current]
 herdr pane focus --direction left|right|up|down [--pane ID|--current]
 herdr pane resize --direction left|right|up|down [--amount FLOAT] [--pane ID|--current]
 herdr pane zoom [<pane_id>|--pane ID|--current] [--toggle|--on|--off]
+herdr pane copy-mode-jump <pane_id> --viewport-row N --viewport-col N --revision N --offset-from-bottom N
 herdr pane rename <pane_id> <label>|--clear
 herdr pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--focus] [--no-focus]
 herdr pane swap --direction left|right|up|down [--pane ID|--current]
@@ -193,7 +194,7 @@ After `pane move`, use `.result.move_result.pane.pane_id` for later commands. A 
 Read output:
 
 ```bash
-herdr pane read <pane_id> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi] [--raw]
+herdr pane read <pane_id> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi] [--raw] [--json]
 herdr pane read <pane_id> --source visible --ansi
 herdr pane read <pane_id> --source recent-unwrapped --lines 120
 ```
@@ -251,6 +252,14 @@ herdr pane release-agent <pane_id> \
 Those commands include `foreground_cwd` when Herdr can resolve the cwd of the foreground process controlling the pane. The existing `cwd` field remains the pane/workspace cwd used for labels and follow-cwd behavior.
 
 `pane get` and `pane list` include `scroll` when terminal scroll metrics are available. `scroll.offset_from_bottom == 0` means the pane is at the bottom of its scrollback.
+
+`pane copy-mode-jump` is the one-shot completion path for visual picker
+plugins. Pass the `revision` from `pane read --json` (or a raw API response) and the
+`offset_from_bottom` from the corresponding `pane.get` response. Rows are
+zero-based visual viewport rows, including soft-wrapped rows. Columns are
+zero-based terminal cells, so a wide glyph occupies two columns. Herdr rejects
+a stale viewport or an out-of-range cell instead of moving to a different
+location, then focuses the pane and leaves the user in copy mode at the target.
 
 Report display-only pane metadata without taking over semantic state:
 

@@ -566,3 +566,93 @@ fn pane_shell_gets_herdr_socket_and_pane_env() {
 
     cleanup_spawned_herdr(herdr, base);
 }
+
+#[test]
+fn pane_read_json_preserves_viewport_revision() {
+    let base = unique_test_dir();
+    fs::create_dir_all(&base).unwrap();
+    let socket_path = base.join("herdr.sock");
+    let listener = UnixListener::bind(&socket_path).unwrap();
+
+    let server = thread::spawn(move || {
+        let (mut stream, line) = accept_fake_cli_operation(&listener);
+        stream
+            .write_all(
+                br#"{"id":"cli:pane:read","result":{"type":"pane_read","read":{"pane_id":"w1:p1","source":"visible","format":"text","text":"target","revision":42,"truncated":false}}}"#,
+            )
+            .unwrap();
+        stream.write_all(b"\n").unwrap();
+        stream.flush().unwrap();
+        line
+    });
+
+    let run = run_cli(
+        &socket_path,
+        &["pane", "read", "w1:p1", "--source", "visible", "--json"],
+    );
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let response: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(response["result"]["read"]["revision"], 42);
+
+    let request: serde_json::Value = serde_json::from_str(&server.join().unwrap()).unwrap();
+    assert_eq!(request["method"], "pane.read");
+    assert_eq!(request["params"]["source"], "visible");
+
+    cleanup_test_base(&base);
+}
+
+#[test]
+fn pane_copy_mode_jump_sends_visible_cell_and_viewport_identity() {
+    let base = unique_test_dir();
+    fs::create_dir_all(&base).unwrap();
+    let socket_path = base.join("herdr.sock");
+    let listener = UnixListener::bind(&socket_path).unwrap();
+
+    let server = thread::spawn(move || {
+        let (mut stream, line) = accept_fake_cli_operation(&listener);
+        stream
+            .write_all(
+                br#"{"id":"cli:pane:copy_mode_jump","result":{"type":"pane_copy_mode_jump","pane_id":"w1:p1","viewport_row":7,"viewport_col":12,"revision":42,"offset_from_bottom":3}}"#,
+            )
+            .unwrap();
+        stream.write_all(b"\n").unwrap();
+        stream.flush().unwrap();
+        line
+    });
+
+    let run = run_cli(
+        &socket_path,
+        &[
+            "pane",
+            "copy-mode-jump",
+            "w1:p1",
+            "--viewport-row",
+            "7",
+            "--viewport-col",
+            "12",
+            "--revision",
+            "42",
+            "--offset-from-bottom",
+            "3",
+        ],
+    );
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let request: serde_json::Value = serde_json::from_str(&server.join().unwrap()).unwrap();
+    assert_eq!(request["method"], "pane.copy_mode_jump");
+    assert_eq!(request["params"]["pane_id"], "w1:p1");
+    assert_eq!(request["params"]["viewport_row"], 7);
+    assert_eq!(request["params"]["viewport_col"], 12);
+    assert_eq!(request["params"]["revision"], 42);
+    assert_eq!(request["params"]["offset_from_bottom"], 3);
+
+    cleanup_test_base(&base);
+}

@@ -29,11 +29,11 @@ impl App {
         if let Some(runtime) = self.terminal_runtimes.remove(&popup.terminal_id) {
             runtime.shutdown();
         }
-        self.state.mode = if self.state.active.is_some() {
-            Mode::Terminal
+        if self.state.active.is_some() {
+            self.state.settle_terminal_mode_after_focus();
         } else {
-            Mode::Navigate
-        };
+            self.state.mode = Mode::Navigate;
+        }
         self.render_dirty
             .store(true, std::sync::atomic::Ordering::Release);
         self.render_notify.notify_one();
@@ -249,6 +249,27 @@ mod tests {
         assert!(app.close_popup_pane());
 
         assert_eq!(app.state.mode, Mode::Terminal);
+    }
+
+    #[test]
+    fn close_popup_preserves_copy_mode_entered_behind_popup() {
+        let mut app = app_with_popup();
+        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+        app.state.copy_mode = Some(crate::app::state::CopyModeState {
+            pane_id,
+            cursor_row: 2,
+            cursor_col: 4,
+            entry_offset_from_bottom: 0,
+            selection: None,
+            search: Default::default(),
+        });
+        app.state.mode = Mode::Copy;
+
+        assert!(app.close_popup_pane());
+
+        assert_eq!(app.state.mode, Mode::Copy);
+        let copy_mode = app.state.copy_mode.as_ref().expect("copy mode");
+        assert_eq!((copy_mode.cursor_row, copy_mode.cursor_col), (2, 4));
     }
 
     #[test]

@@ -2419,6 +2419,10 @@ impl PaneRuntime {
         (rows, cols)
     }
 
+    pub(crate) fn content_revision(&self) -> u64 {
+        self.detection_content_seq.load(Ordering::Relaxed)
+    }
+
     /// Resize if the dimensions actually changed.
     pub fn resize(&self, rows: u16, cols: u16, cell_width_px: u32, cell_height_px: u32) {
         let rows = rows.max(2);
@@ -2813,6 +2817,7 @@ impl PaneRuntime {
     pub(crate) fn test_process_pty_bytes(&self, bytes: &[u8]) {
         let (tx, _rx) = mpsc::channel(1);
         let _ = self.terminal.process_pty_bytes(self.pane_id, 0, bytes, &tx);
+        observe_detection_content_change(bytes, &self.detection_content_seq);
     }
 
     pub(crate) fn test_with_scrollback_bytes(

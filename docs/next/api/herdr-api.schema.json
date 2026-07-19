@@ -2401,6 +2401,47 @@
           ],
           "type": "object"
         },
+        "PaneCopyModeJumpParams": {
+          "properties": {
+            "offset_from_bottom": {
+              "description": "Scroll offset returned by `pane.get` for the viewport that was read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "revision": {
+              "description": "Content revision returned by the `pane.read` used to choose the cell.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "viewport_col": {
+              "description": "Zero-based terminal cell column, not a byte or Unicode scalar index.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "viewport_row": {
+              "description": "Zero-based visual row in the pane's visible terminal viewport.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "pane_id",
+            "viewport_row",
+            "viewport_col",
+            "revision",
+            "offset_from_bottom"
+          ],
+          "type": "object"
+        },
         "PaneCurrentParams": {
           "properties": {
             "caller_pane_id": {
@@ -5397,6 +5438,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/PaneReadParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pane.copy_mode_jump",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PaneCopyModeJumpParams"
             }
           },
           "required": [
@@ -9187,6 +9244,48 @@
               "required": [
                 "type",
                 "read"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "offset_from_bottom": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "pane_id": {
+                  "type": "string"
+                },
+                "revision": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": {
+                  "const": "pane_copy_mode_jump",
+                  "type": "string"
+                },
+                "viewport_col": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "viewport_row": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "type",
+                "pane_id",
+                "viewport_row",
+                "viewport_col",
+                "revision",
+                "offset_from_bottom"
               ],
               "type": "object"
             },

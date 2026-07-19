@@ -57,6 +57,7 @@ pub(crate) fn request_changes_ui(request: &Request) -> bool {
             | Method::PaneResize(_)
             | Method::PaneFocus(_)
             | Method::PaneRename(_)
+            | Method::PaneCopyModeJump(_)
             | Method::PaneGraphicsSet(_)
             | Method::PaneGraphicsClear(_)
             | Method::PaneGraphicsStream(_)

@@ -171,6 +171,8 @@ pub enum Method {
     PaneSendInput(PaneSendInputParams),
     #[serde(rename = "pane.read")]
     PaneRead(PaneReadParams),
+    #[serde(rename = "pane.copy_mode_jump")]
+    PaneCopyModeJump(PaneCopyModeJumpParams),
     #[serde(rename = "pane.graphics.set")]
     PaneGraphicsSet(PaneGraphicsSetParams),
     #[serde(rename = "pane.graphics.clear")]

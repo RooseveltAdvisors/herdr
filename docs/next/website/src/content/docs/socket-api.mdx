@@ -39,7 +39,7 @@ The socket API can:
 
 - create, list, focus, rename, and close workspaces
 - create, list, focus, rename, and close tabs
-- list, inspect, split, swap, focus, resize, rename, read, close, and send input to panes
+- list, inspect, split, swap, focus, resize, rename, read, enter copy mode at a visible cell, close, and send input to panes
 - list, inspect, read, prompt, wait on, rename, focus, start, and attach agents through CLI helpers
 - report custom agent state from hooks and plugins
 - subscribe to events and wait for output or state changes
@@ -103,7 +103,7 @@ Raw socket method names use dot notation:
 | Workspace | `workspace.create`, `workspace.list`, `workspace.get`, `workspace.focus`, `workspace.rename`, `workspace.move`, `workspace.move_block`, `workspace.report_metadata`, `workspace.close` |
 | Worktree | `worktree.list`, `worktree.create`, `worktree.open`, `worktree.remove` |
 | Tab | `tab.create`, `tab.list`, `tab.get`, `tab.focus`, `tab.rename`, `tab.move`, `tab.close` |
-| Pane | `pane.split`, `pane.swap`, `pane.move`, `pane.zoom`, `pane.layout`, `pane.process_info`, `pane.neighbor`, `pane.edges`, `pane.focus_direction`, `pane.resize`, `pane.list`, `pane.current`, `pane.get`, `pane.rename`, `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.read`, `pane.graphics.info`, `pane.graphics.set`, `pane.graphics.clear`, `pane.graphics.stream`, `pane.report_agent`, `pane.report_agent_session`, `pane.report_metadata`, `pane.clear_agent_authority`, `pane.release_agent`, `pane.close`, `pane.wait_for_output` |
+| Pane | `pane.split`, `pane.swap`, `pane.move`, `pane.zoom`, `pane.layout`, `pane.process_info`, `pane.neighbor`, `pane.edges`, `pane.focus_direction`, `pane.resize`, `pane.list`, `pane.current`, `pane.get`, `pane.rename`, `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.read`, `pane.copy_mode_jump`, `pane.graphics.info`, `pane.graphics.set`, `pane.graphics.clear`, `pane.graphics.stream`, `pane.report_agent`, `pane.report_agent_session`, `pane.report_metadata`, `pane.clear_agent_authority`, `pane.release_agent`, `pane.close`, `pane.wait_for_output` |
 | Popup | `popup.close` |
 | Layout | `layout.export`, `layout.apply`, `layout.set_split_ratio` |
 | Agent | `agent.list`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.rename`, `agent.focus`, `agent.start`, `agent.view.set`, `agent.view.clear` |
@@ -164,6 +164,33 @@ pane.
 ```
 
 Clients can treat `offset_from_bottom == 0` as at-bottom state.
+
+### Copy-mode jump
+
+`pane.copy_mode_jump` is a one-shot completion method for visual picker
+plugins. First capture `pane.read` with `source: "visible"` and retain its
+`revision`, then retain `scroll.offset_from_bottom` from `pane.get`. Send those
+values with the selected visible cell:
+
+```json
+{"id":"jump","method":"pane.copy_mode_jump","params":{"pane_id":"w1:p1","viewport_row":7,"viewport_col":12,"revision":42,"offset_from_bottom":3}}
+```
+
+`viewport_row` is a zero-based visual terminal row, so soft-wrapped rows each
+have their own index. `viewport_col` is a zero-based terminal cell column, not a
+UTF-8 byte or Unicode scalar index; wide graphemes occupy two cells. The
+revision detects terminal output and resize changes, while
+`offset_from_bottom` detects a changed scroll position. A mismatch returns
+`stale_pane_viewport`; a cell outside the current visible grid returns
+`invalid_params`.
+
+On success Herdr focuses the specified pane, enters the existing copy mode, and
+moves its cursor through the normal absolute copy-cursor path. The response is
+`type: "pane_copy_mode_jump"` and echoes the accepted pane, cell, revision, and
+scroll offset. The request is allowed only from the normal workspace view,
+including while a plugin popup owns input; another active Herdr modal returns
+`ui_busy`. When that popup exits after a successful request, copy mode remains
+active on the source pane.
 
 ### Experimental pane graphics
 
@@ -794,6 +821,9 @@ herdr pane read w1:p1 --source detection
 
 `recent-unwrapped` is useful for logs because it ignores soft wrapping.
 `detection` returns the bottom-buffer snapshot used by agent screen detection.
+Raw `pane.read` responses include a content `revision`; visible-cell consumers
+can pair it with `PaneInfo.scroll.offset_from_bottom` to reject stale viewport
+coordinates.
 
 ## Waiting for state
 

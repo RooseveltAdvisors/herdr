@@ -519,7 +519,17 @@ fn pane_command() -> Command {
                 .arg(option("lines", "N"))
                 .arg(text_ansi_format_option())
                 .arg(flag("ansi"))
-                .arg(flag("raw")),
+                .arg(flag("raw"))
+                .arg(flag("json")),
+        )
+        .subcommand(
+            Command::new("copy-mode-jump")
+                .about("Enter copy mode at a visible pane cell")
+                .arg(required("pane_id", "PANE_ID"))
+                .arg(option("viewport-row", "N"))
+                .arg(option("viewport-col", "N"))
+                .arg(option("revision", "N"))
+                .arg(option("offset-from-bottom", "N")),
         )
         .subcommand(
             Command::new("rename")
