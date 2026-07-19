@@ -286,6 +286,13 @@ impl App {
                     leave_navigate_mode(&mut self.state);
                 }
             }
+            NavigateAction::NextAgentInWorkspace => {
+                if let Some((idx, ws_idx, pane_id)) = self.state.next_agent_entry_in_workspace() {
+                    self.focus_pane_internal_via_api(ws_idx, pane_id);
+                    self.state.ensure_agent_panel_entry_visible(idx);
+                    leave_navigate_mode(&mut self.state);
+                }
+            }
             NavigateAction::NewTab => {
                 if self.state.active.is_some() {
                     if self.state.prompt_new_tab_name {
@@ -1324,6 +1331,7 @@ pub(crate) enum NavigateAction {
     NextWorkspace,
     PreviousAgent,
     NextAgent,
+    NextAgentInWorkspace,
     NewTab,
     RenameTab,
     PreviousTab,
@@ -1368,6 +1376,7 @@ fn copy_mode_survives_prefix_action(action: NavigateAction) -> bool {
             | NavigateAction::NextWorkspace
             | NavigateAction::PreviousAgent
             | NavigateAction::NextAgent
+            | NavigateAction::NextAgentInWorkspace
             | NavigateAction::PreviousTab
             | NavigateAction::NextTab
             | NavigateAction::FocusPaneLeft
@@ -1466,6 +1475,10 @@ fn non_indexed_action_for_key(
         (&kb.next_workspace, NavigateAction::NextWorkspace),
         (&kb.previous_agent, NavigateAction::PreviousAgent),
         (&kb.next_agent, NavigateAction::NextAgent),
+        (
+            &kb.next_agent_in_workspace,
+            NavigateAction::NextAgentInWorkspace,
+        ),
         (&kb.new_tab, NavigateAction::NewTab),
         (&kb.rename_tab, NavigateAction::RenameTab),
         (&kb.previous_tab, NavigateAction::PreviousTab),
@@ -1648,6 +1661,11 @@ pub(super) fn execute_navigate_action_in_context(
         NavigateAction::NextAgent => {
             state.next_agent();
             leave_navigate_mode(state);
+        }
+        NavigateAction::NextAgentInWorkspace => {
+            if state.next_agent_in_workspace() {
+                leave_navigate_mode(state);
+            }
         }
         NavigateAction::NewTab => {
             if state.active.is_some() {
@@ -2517,6 +2535,20 @@ navigate_pane_right = "ctrl+l"
         );
 
         assert_eq!(action, Some(NavigateAction::NextAgent));
+    }
+
+    #[test]
+    fn terminal_direct_workspace_agent_shortcut_maps_to_navigation_action() {
+        let mut state = state_with_workspaces(&["test"]);
+        state.keybinds.next_agent_in_workspace =
+            crate::config::ActionKeybinds::direct("alt+shift+a");
+
+        let action = terminal_direct_navigation_action(
+            &state,
+            TerminalKey::new(KeyCode::Char('a'), KeyModifiers::ALT | KeyModifiers::SHIFT),
+        );
+
+        assert_eq!(action, Some(NavigateAction::NextAgentInWorkspace));
     }
 
     #[test]

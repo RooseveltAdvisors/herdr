@@ -28,6 +28,55 @@ fn render_bottom_bar(frame: &mut Frame, area: Rect, line: Line<'_>, bg: ratatui:
     frame.render_widget(Paragraph::new(line), area);
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct PrefixHint {
+    pub key: String,
+    pub description: String,
+}
+
+fn compact_key_label(combo: (crossterm::event::KeyCode, crossterm::event::KeyModifiers)) -> String {
+    crate::config::format_key_combo(combo)
+        .split('+')
+        .map(|part| {
+            let mut chars = part.chars();
+            let Some(first) = chars.next() else {
+                return String::new();
+            };
+            first.to_uppercase().chain(chars).collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+pub(super) fn resolved_prefix_hints(app: &AppState) -> Vec<PrefixHint> {
+    let inventory = super::keybind_help::keybind_help_groups(app);
+    let mut seen = std::collections::HashSet::new();
+    app.prefix_hint_keys
+        .iter()
+        .filter_map(|requested| {
+            let requested = requested.trim();
+            let rhs = requested.strip_prefix("prefix+").unwrap_or(requested);
+            let combo = crate::config::parse_key_combo(rhs)?;
+            let canonical = format!("prefix+{}", crate::config::format_key_combo(combo));
+            if !seen.insert(canonical.clone()) {
+                return None;
+            }
+            let description = inventory.iter().flat_map(|(_, entries)| entries).find_map(
+                |(bindings, description)| {
+                    bindings
+                        .split(" / ")
+                        .any(|binding| binding == canonical)
+                        .then(|| description.as_ref().to_string())
+                },
+            )?;
+            Some(PrefixHint {
+                key: compact_key_label(combo),
+                description,
+            })
+        })
+        .collect()
+}
+
 pub(super) fn render_prefix_overlay(app: &AppState, frame: &mut Frame, area: Rect) {
     let key = Style::default()
         .fg(app.palette.accent)
@@ -42,18 +91,34 @@ pub(super) fn render_prefix_overlay(app: &AppState, frame: &mut Frame, area: Rec
     let help = prefix_rhs_label(&app.keybinds.help);
     let prefix = crate::config::format_key_combo((app.prefix_code, app.prefix_mods));
 
-    let line = Line::from(vec![
-        Span::styled(" PREFIX ", mode_style),
-        Span::raw(" "),
-        Span::styled("esc", key),
-        Span::styled(" cancel  ", dim),
-        Span::styled(prefix, key),
-        Span::styled(" send prefix  ", dim),
-        Span::styled(workspace_picker, key),
-        Span::styled(" workspace nav  ", dim),
-        Span::styled(help, key),
-        Span::styled(" keybinds", dim),
-    ]);
+    let line = if app.prefix_hint_keys.is_empty() {
+        Line::from(vec![
+            Span::styled(" PREFIX ", mode_style),
+            Span::raw(" "),
+            Span::styled("esc", key),
+            Span::styled(" cancel  ", dim),
+            Span::styled(prefix, key),
+            Span::styled(" send prefix  ", dim),
+            Span::styled(workspace_picker, key),
+            Span::styled(" workspace nav  ", dim),
+            Span::styled(help, key),
+            Span::styled(" keybinds", dim),
+        ])
+    } else {
+        let mut spans = vec![
+            Span::styled(" PREFIX ", mode_style),
+            Span::raw(" "),
+            Span::styled("esc", key),
+            Span::styled(" cancel  ", dim),
+        ];
+        for hint in resolved_prefix_hints(app) {
+            spans.push(Span::styled(hint.key, key));
+            spans.push(Span::styled(format!(" {}  ", hint.description), dim));
+        }
+        spans.push(Span::styled(help, key));
+        spans.push(Span::styled(" keybinds", dim));
+        Line::from(spans)
+    };
 
     let overlay_y = area.y + area.height.saturating_sub(1);
     let overlay_area = Rect::new(area.x, overlay_y, area.width, 1);

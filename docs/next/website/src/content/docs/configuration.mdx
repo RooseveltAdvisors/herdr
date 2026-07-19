@@ -130,6 +130,18 @@ split_horizontal = "prefix+minus"
 
 The default keymap is prefix-first so Herdr does not steal input from shells, editors, tmux, or terminal apps. Search `keys.` in the [Config reference](/docs/config-reference/) to see every action and default binding. The in-app help panel at `prefix+?` shows the active bindings.
 
+`next_agent_in_workspace` follows the current Agent-panel ordering but remains inside the active workspace. The existing `next_agent` and `previous_agent` actions continue to cycle the full panel across workspaces.
+
+The optional prefix hint list pins selected active bindings into the compact prefix-mode bar. Entries are right-hand-side key names, not actions; Herdr resolves their live built-in or `[[keys.command]]` descriptions. Unknown and unbound entries are ignored, and `prefix+?` remains the full inventory.
+
+```toml
+[keys]
+next_agent_in_workspace = "prefix+shift+l"
+
+[ui]
+prefix_hint_keys = ["f", "j", "space", "w"]
+```
+
 A binding may also be an array when one action needs multiple shortcuts:
 
 ```toml

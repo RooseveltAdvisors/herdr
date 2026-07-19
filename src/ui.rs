@@ -1342,26 +1342,127 @@ mod tests {
         root
     }
 
-    #[test]
-    fn prefix_mode_renders_prefix_indicator() {
+    fn app_with_prefix_hints() -> crate::app::state::AppState {
+        let config: crate::config::Config = toml::from_str(
+            r#"
+[keys]
+copy_mode = "prefix+j"
+focus_pane_down = ""
+goto = "prefix+w"
+workspace_picker = ""
+
+[[keys.command]]
+key = "prefix+f"
+type = "plugin_action"
+command = "example.plugin.open"
+description = "leap open"
+
+[[keys.command]]
+key = "prefix+space"
+type = "plugin_action"
+command = "example.plugin.open"
+description = "leap open"
+
+[ui]
+prefix_hint_keys = ["f", "j", "space", "w"]
+"#,
+        )
+        .expect("config parses");
         let mut app = crate::app::state::AppState::test_new();
         app.mode = Mode::Prefix;
-        app.view.terminal_area = ratatui::layout::Rect::new(0, 0, 60, 4);
-        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 4))
+        app.keybinds = config.keybinds();
+        app.prefix_hint_keys = config.ui.prefix_hint_keys;
+        app
+    }
+
+    #[test]
+    fn prefix_mode_default_bar_is_unchanged_without_hint_config() {
+        let mut app = crate::app::state::AppState::test_new();
+        app.mode = Mode::Prefix;
+        app.view.terminal_area = ratatui::layout::Rect::new(0, 0, 80, 4);
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 4))
             .expect("test terminal");
 
         terminal
             .draw(|frame| render_prefix_overlay(&app, frame, app.view.terminal_area))
             .expect("draw prefix overlay");
 
-        let rendered = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
-        assert!(rendered.contains("PREFIX"));
+        assert_eq!(
+            buffer_row_text(terminal.backend().buffer(), app.view.terminal_area, 3),
+            " PREFIX  esc cancel  ctrl+b send prefix  w workspace nav  ? keybinds"
+        );
+    }
+
+    #[test]
+    fn prefix_hints_resolve_builtin_and_plugin_actions() {
+        let app = app_with_prefix_hints();
+
+        let hints = super::menus::resolved_prefix_hints(&app);
+
+        assert_eq!(
+            hints,
+            vec![
+                super::menus::PrefixHint {
+                    key: "F".into(),
+                    description: "leap open".into(),
+                },
+                super::menus::PrefixHint {
+                    key: "J".into(),
+                    description: "copy mode".into(),
+                },
+                super::menus::PrefixHint {
+                    key: "Space".into(),
+                    description: "leap open".into(),
+                },
+                super::menus::PrefixHint {
+                    key: "W".into(),
+                    description: "session navigator".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn prefix_mode_renders_configured_f_j_space_w_hints() {
+        let mut app = app_with_prefix_hints();
+        app.view.terminal_area = ratatui::layout::Rect::new(0, 0, 140, 4);
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 4))
+            .expect("test terminal");
+
+        terminal
+            .draw(|frame| render_prefix_overlay(&app, frame, app.view.terminal_area))
+            .expect("draw prefix overlay");
+
+        let row = buffer_row_text(terminal.backend().buffer(), app.view.terminal_area, 3);
+        assert!(row.contains("F leap open"));
+        assert!(row.contains("J copy mode"));
+        assert!(row.contains("Space leap open"));
+        assert!(row.contains("W session navigator"));
+    }
+
+    #[test]
+    fn prefix_hint_bar_truncates_safely_on_narrow_terminals() {
+        let mut app = app_with_prefix_hints();
+        app.view.terminal_area = ratatui::layout::Rect::new(0, 0, 24, 2);
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(24, 2))
+            .expect("test terminal");
+
+        terminal
+            .draw(|frame| render_prefix_overlay(&app, frame, app.view.terminal_area))
+            .expect("draw narrow prefix overlay");
+
+        let row = buffer_row_text(terminal.backend().buffer(), app.view.terminal_area, 1);
+        assert_eq!(crate::ui::text::display_width(&row), 24);
+        assert!(row.starts_with(" PREFIX  esc cancel  F"));
+        assert!(!row.contains("J copy mode"));
+    }
+
+    #[test]
+    fn prefix_hints_ignore_unknown_and_unbound_entries() {
+        let mut app = crate::app::state::AppState::test_new();
+        app.prefix_hint_keys = vec!["unknown".into(), "f".into()];
+
+        assert!(super::menus::resolved_prefix_hints(&app).is_empty());
     }
 
     #[test]
@@ -1394,6 +1495,9 @@ mod tests {
         assert!(workspace_tab
             .iter()
             .any(|(key, label)| key == "unset" && label.as_ref() == "next agent"));
+        assert!(workspace_tab
+            .iter()
+            .any(|(key, label)| { key == "unset" && label.as_ref() == "next agent in workspace" }));
         assert!(workspace_tab
             .iter()
             .any(|(key, label)| key == "unset" && label.as_ref() == "focus agent 1-9"));

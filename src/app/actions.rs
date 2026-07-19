@@ -1504,6 +1504,62 @@ impl AppState {
     }
 
     #[cfg(test)]
+    pub fn next_agent_in_workspace(&mut self) -> bool {
+        self.cycle_next_agent_entry_in_workspace()
+    }
+
+    pub(crate) fn next_agent_entry_in_workspace(&self) -> Option<(usize, usize, PaneId)> {
+        let entries = crate::ui::agent_panel_entries(self);
+        self.next_agent_entry_in_workspace_from(&entries)
+    }
+
+    fn next_agent_entry_in_workspace_from(
+        &self,
+        entries: &[crate::ui::AgentPanelEntry],
+    ) -> Option<(usize, usize, PaneId)> {
+        let ws_idx = self.active?;
+        let workspace = self.workspaces.get(ws_idx)?;
+        let focused = workspace.focused_pane_id();
+        let candidates: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                if entry.ws_idx != ws_idx {
+                    return false;
+                }
+                let Some(tab) = workspace.tabs.get(entry.tab_idx) else {
+                    return false;
+                };
+                let Some(pane) = tab.panes.get(&entry.pane_id) else {
+                    return false;
+                };
+                tab.layout.pane_ids().contains(&entry.pane_id)
+                    && self
+                        .terminals
+                        .get(&pane.attached_terminal_id)
+                        .is_some_and(|terminal| {
+                            terminal.agent_name.is_some()
+                                || terminal.effective_agent_label().is_some()
+                        })
+            })
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+
+        let current_pos = focused.and_then(|pane_id| {
+            candidates
+                .iter()
+                .position(|(_, entry)| entry.pane_id == pane_id)
+        });
+        let target_pos = current_pos
+            .map(|idx| (idx + 1) % candidates.len())
+            .unwrap_or(0);
+        let (panel_idx, target) = candidates[target_pos];
+        (Some(target.pane_id) != focused).then_some((panel_idx, ws_idx, target.pane_id))
+    }
+
+    #[cfg(test)]
     pub fn focus_agent_entry(&mut self, idx: usize) -> bool {
         let entries = crate::ui::agent_panel_entries(self);
         let Some(target) = entries.get(idx) else {
@@ -1547,6 +1603,18 @@ impl AppState {
         };
 
         self.focus_agent_entry(target_idx);
+    }
+
+    #[cfg(test)]
+    fn cycle_next_agent_entry_in_workspace(&mut self) -> bool {
+        let Some((panel_idx, ws_idx, pane_id)) = self.next_agent_entry_in_workspace() else {
+            return false;
+        };
+        if !self.focus_pane_in_workspace(ws_idx, pane_id) {
+            return false;
+        }
+        self.ensure_agent_panel_entry_visible(panel_idx);
+        true
     }
 
     pub(crate) fn ensure_agent_panel_entry_visible(&mut self, idx: usize) {
@@ -4194,6 +4262,99 @@ mod tests {
         assert_eq!(state.workspaces[1].focused_pane_id(), Some(second_root));
 
         state.previous_agent();
+        assert_eq!(state.active, Some(0));
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(first_second));
+        state.assert_invariants_for_test();
+    }
+
+    #[test]
+    fn next_agent_in_workspace_filters_panel_order_and_wraps() {
+        let mut first = Workspace::test_new("one");
+        let first_root = first.tabs[0].root_pane;
+        let first_second = first.test_split(Direction::Horizontal);
+        first.tabs[0].layout.focus_pane(first_root);
+        let second = Workspace::test_new("two");
+        let second_root = second.tabs[0].root_pane;
+
+        let mut state = AppState::test_new();
+        state.workspaces = vec![first, second];
+        state.ensure_test_terminals();
+        state.active = Some(0);
+        state.selected = 0;
+        state.mode = Mode::Terminal;
+        mark_agent(&mut state, 0, 0, first_root);
+        mark_agent(&mut state, 0, 0, first_second);
+        mark_agent(&mut state, 1, 0, second_root);
+
+        state.next_agent_in_workspace();
+        assert_eq!(state.active, Some(0));
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(first_second));
+
+        state.next_agent_in_workspace();
+        assert_eq!(state.active, Some(0));
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(first_root));
+
+        assert_eq!(state.workspaces[1].focused_pane_id(), Some(second_root));
+        state.assert_invariants_for_test();
+    }
+
+    #[test]
+    fn next_agent_in_workspace_noops_without_an_alternate_agent() {
+        let mut state = app_with_workspaces(&["one"]);
+        let root = state.workspaces[0].tabs[0].root_pane;
+        mark_agent(&mut state, 0, 0, root);
+
+        assert!(!state.next_agent_in_workspace());
+
+        assert_eq!(state.active, Some(0));
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(root));
+        state.assert_invariants_for_test();
+    }
+
+    #[test]
+    fn workspace_agent_target_rejects_stale_panel_entries() {
+        let mut workspace = Workspace::test_new("one");
+        let root = workspace.tabs[0].root_pane;
+        let stale = workspace.test_split(Direction::Horizontal);
+        workspace.tabs[0].layout.focus_pane(root);
+
+        let mut state = AppState::test_new();
+        state.workspaces = vec![workspace];
+        state.ensure_test_terminals();
+        state.active = Some(0);
+        state.selected = 0;
+        mark_agent(&mut state, 0, 0, root);
+        mark_agent(&mut state, 0, 0, stale);
+        let entries = crate::ui::agent_panel_entries(&state);
+
+        assert!(!state.workspaces[0].remove_pane(stale));
+        assert!(state.workspaces[0].find_tab_index_for_pane(stale).is_none());
+        assert_eq!(state.next_agent_entry_in_workspace_from(&entries), None);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(root));
+        state.assert_invariants_for_test();
+    }
+
+    #[test]
+    fn workspace_agent_cycle_uses_priority_panel_order_after_filtering() {
+        let mut first = Workspace::test_new("one");
+        let first_root = first.tabs[0].root_pane;
+        let first_second = first.test_split(Direction::Horizontal);
+        first.tabs[0].layout.focus_pane(first_root);
+        let second = Workspace::test_new("two");
+        let second_root = second.tabs[0].root_pane;
+
+        let mut state = AppState::test_new();
+        state.workspaces = vec![first, second];
+        state.ensure_test_terminals();
+        state.active = Some(0);
+        state.selected = 0;
+        state.agent_panel_sort = crate::app::state::AgentPanelSort::Priority;
+        set_agent_state(&mut state, 0, 0, first_root, AgentState::Idle);
+        set_agent_state(&mut state, 0, 0, first_second, AgentState::Working);
+        set_agent_state(&mut state, 1, 0, second_root, AgentState::Blocked);
+
+        state.next_agent_in_workspace();
+
         assert_eq!(state.active, Some(0));
         assert_eq!(state.workspaces[0].focused_pane_id(), Some(first_second));
         state.assert_invariants_for_test();
