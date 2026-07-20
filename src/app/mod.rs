@@ -6064,6 +6064,71 @@ last_pane = "prefix+tab"
         assert!(tiled_rx.try_recv().is_err());
     }
 
+    #[tokio::test]
+    async fn copy_mode_mouse_on_retained_scratch_does_not_hit_covered_tiled_pane() {
+        let mut app = test_app();
+        let mut workspace = Workspace::test_new("scratch");
+        let focused = workspace.focused_pane_id().unwrap();
+        let (tiled_runtime, mut tiled_rx) = TerminalRuntime::test_with_channel(80, 24);
+        workspace.tabs[0].runtimes.insert(focused, tiled_runtime);
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        app.state.view.pane_infos = vec![crate::layout::PaneInfo {
+            id: focused,
+            rect: app.state.view.terminal_area,
+            inner_rect: app.state.view.terminal_area,
+            scrollbar_rect: None,
+            borders: ratatui::widgets::Borders::NONE,
+            is_focused: true,
+        }];
+
+        let (popup_runtime, mut popup_rx) = TerminalRuntime::test_with_channel(40, 12);
+        let (popup_pane_id, _terminal_id) = app.install_test_popup_runtime(popup_runtime);
+        app.mark_test_popup_retained(
+            state::RetainedScratchKey {
+                workspace_id: app.state.workspaces[0].id.clone(),
+                plugin_id: "test.floax".into(),
+                action_id: "toggle".into(),
+            },
+            Some(focused),
+        );
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state.copy_mode.as_ref().map(|copy_mode| copy_mode.pane_id),
+            Some(popup_pane_id)
+        );
+        let (_, inner) =
+            crate::ui::popup_pane_rects(&app.state, app.state.view.terminal_area).unwrap();
+
+        app.route_client_events(
+            vec![crate::raw_input::RawInputEvent::Mouse(
+                crossterm::event::MouseEvent {
+                    kind: crossterm::event::MouseEventKind::Down(
+                        crossterm::event::MouseButton::Left,
+                    ),
+                    column: inner.x,
+                    row: inner.y,
+                    modifiers: crossterm::event::KeyModifiers::NONE,
+                },
+            )],
+            true,
+        );
+
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state.copy_mode.as_ref().map(|copy_mode| copy_mode.pane_id),
+            Some(popup_pane_id)
+        );
+        assert!(app.state.selection.is_none());
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(focused));
+        assert!(app.state.popup_pane.is_some());
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+    }
+
     #[test]
     fn route_client_input_closes_release_notes_modal() {
         let mut app = test_app();

@@ -646,6 +646,29 @@ mod tests {
     }
 
     #[test]
+    fn hiding_retained_scratch_clears_copy_mode_on_scratch_pane() {
+        let mut app = app_with_popup();
+        let key = retained_key(&app, "copy-clear");
+        let popup_pane_id = app.state.popup_pane.as_ref().unwrap().pane_id;
+        app.state.popup_pane.as_mut().unwrap().retained_key = Some(key);
+        app.state.copy_mode = Some(crate::app::state::CopyModeState {
+            pane_id: popup_pane_id,
+            cursor_row: 0,
+            cursor_col: 0,
+            entry_offset_from_bottom: 0,
+            selection: None,
+            search: Default::default(),
+        });
+        app.state.mode = Mode::Copy;
+
+        assert!(app.hide_retained_scratch());
+
+        assert!(app.state.copy_mode.is_none());
+        assert_eq!(app.state.mode, Mode::Terminal);
+        assert!(app.state.popup_pane.is_none());
+    }
+
+    #[test]
     fn workspace_switch_hides_retained_scratch_without_destroying_terminal() {
         let mut app = app_with_popup();
         let key = retained_key(&app, "workspace");

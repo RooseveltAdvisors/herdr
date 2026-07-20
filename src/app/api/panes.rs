@@ -1287,6 +1287,9 @@ impl App {
         }
 
         if !retained_scratch {
+            if self.popup_is_retained_scratch() {
+                let _ = self.hide_retained_scratch();
+            }
             self.state.focus_pane_in_workspace(ws_idx, pane_id);
             self.state.mark_active_tab_seen();
             self.state.settle_terminal_mode_after_focus();
@@ -2489,7 +2492,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_copy_mode_jump_targets_requested_tiled_pane_under_visible_scratch() {
+    async fn api_copy_mode_jump_stashes_visible_scratch_before_tiled_target() {
         let (mut app, _public_popup_id, popup_pane_id, _popup_input) =
             app_with_visible_retained_scratch();
         let tiled_pane_id = app.state.workspaces[0].focused_pane_id().expect("tiled focus");
@@ -2516,6 +2519,8 @@ mod tests {
         assert_ne!(copy_mode.pane_id, popup_pane_id);
         assert_eq!((copy_mode.cursor_row, copy_mode.cursor_col), (0, 1));
         assert_eq!(app.state.mode, Mode::Copy);
+        assert!(app.state.popup_pane.is_none());
+        assert!(!app.state.retained_scratches.is_empty());
     }
 
     #[tokio::test]
@@ -2535,6 +2540,7 @@ mod tests {
         );
         assert!(app.state.popup_pane.is_some());
         assert_eq!(app.state.workspaces[0].focused_pane_id(), tiled_focus);
+        app.state.assert_invariants_for_test();
 
         app.handle_copy_mode_key(crate::input::TerminalKey::new(
             crossterm::event::KeyCode::Char('q'),

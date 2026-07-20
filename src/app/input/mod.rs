@@ -324,6 +324,8 @@ impl App {
                 && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix | Mode::Copy)
             {
                 self.hide_retained_scratch_for_chrome_mode();
+            } else if self.retained_scratch_copy_mode_consumes_mouse(mouse) {
+                return;
             } else if !(self.popup_is_retained_scratch()
                 && (self.state.mode != Mode::Terminal
                     || self.state.retained_scratch_is_obscured_by_plugin_pane()))
@@ -453,6 +455,30 @@ impl App {
             self.selection_autoscroll_deadline =
                 Some(std::time::Instant::now() + super::SELECTION_AUTOSCROLL_INTERVAL);
         }
+    }
+
+    fn retained_scratch_copy_mode_consumes_mouse(&self, mouse: MouseEvent) -> bool {
+        if self.state.mode != Mode::Copy || !self.popup_is_retained_scratch() {
+            return false;
+        }
+        let Some(popup) = self.state.visible_retained_scratch() else {
+            return false;
+        };
+        let Some(copy_mode) = self.state.copy_mode.as_ref() else {
+            return false;
+        };
+        if copy_mode.pane_id != popup.pane_id {
+            return false;
+        }
+        let Some((_outer, inner)) =
+            crate::ui::popup_pane_rects(&self.state, self.state.view.terminal_area)
+        else {
+            return false;
+        };
+        mouse.column >= inner.x
+            && mouse.column < inner.x.saturating_add(inner.width)
+            && mouse.row >= inner.y
+            && mouse.row < inner.y.saturating_add(inner.height)
     }
 
     fn handle_popup_mouse(&mut self, mouse: MouseEvent) {

@@ -2360,8 +2360,12 @@ impl AppState {
         for &pane_id in self.plugin_panes.keys() {
             assert_live_pane(pane_id, "plugin pane record");
         }
+        let visible_retained_scratch_pane =
+            self.visible_retained_scratch().map(|popup| popup.pane_id);
         if let Some(copy_mode) = &self.copy_mode {
-            assert_live_pane(copy_mode.pane_id, "copy mode");
+            if visible_retained_scratch_pane != Some(copy_mode.pane_id) {
+                assert_live_pane(copy_mode.pane_id, "copy mode");
+            }
         }
         if let Some(pluck) = &self.pluck {
             assert_live_pane(pluck.pane_id, "pluck mode");
@@ -2370,7 +2374,9 @@ impl AppState {
             assert_live_pane(pane_id, "rename pane target");
         }
         if let Some(selection) = &self.selection {
-            assert_live_pane(selection.pane_id, "text selection");
+            if visible_retained_scratch_pane != Some(selection.pane_id) {
+                assert_live_pane(selection.pane_id, "text selection");
+            }
         } else {
             assert!(
                 self.selection_autoscroll.is_none(),

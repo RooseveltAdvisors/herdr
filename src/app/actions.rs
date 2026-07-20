@@ -1168,6 +1168,8 @@ impl AppState {
             return false;
         };
 
+        self.clear_copy_mode_for_removed_panes(std::iter::once(popup.pane_id));
+
         if restore_focus {
             if let Some(ws_idx) = self
                 .workspaces
@@ -1905,6 +1907,7 @@ impl AppState {
             self.last_agent = None;
         }
 
+        let mut removed_pane_ids = Vec::new();
         let visible_matches = self
             .popup_pane
             .as_ref()
@@ -1912,6 +1915,7 @@ impl AppState {
             .is_some_and(|key| workspace_ids.contains(&key.workspace_id));
         if visible_matches {
             if let Some(popup) = self.popup_pane.take() {
+                removed_pane_ids.push(popup.pane_id);
                 self.queue_retained_scratch_shutdown(popup.terminal_id);
             }
         }
@@ -1924,12 +1928,15 @@ impl AppState {
             .collect::<Vec<_>>();
         for key in keys {
             if let Some(scratch) = self.retained_scratches.remove(&key) {
+                removed_pane_ids.push(scratch.pane_id);
                 self.queue_retained_scratch_shutdown(scratch.terminal_id);
             }
         }
+        self.clear_copy_mode_for_removed_panes(removed_pane_ids);
     }
 
     pub(crate) fn remove_retained_scratches_for_plugin(&mut self, plugin_id: &str) {
+        let mut removed_pane_ids = Vec::new();
         let visible_matches = self
             .popup_pane
             .as_ref()
@@ -1937,6 +1944,7 @@ impl AppState {
             .is_some_and(|key| key.plugin_id == plugin_id);
         if visible_matches {
             if let Some(popup) = self.popup_pane.take() {
+                removed_pane_ids.push(popup.pane_id);
                 self.queue_retained_scratch_shutdown(popup.terminal_id);
             }
         }
@@ -1949,9 +1957,11 @@ impl AppState {
             .collect::<Vec<_>>();
         for key in keys {
             if let Some(scratch) = self.retained_scratches.remove(&key) {
+                removed_pane_ids.push(scratch.pane_id);
                 self.queue_retained_scratch_shutdown(scratch.terminal_id);
             }
         }
+        self.clear_copy_mode_for_removed_panes(removed_pane_ids);
     }
 
     pub fn close_selected_workspace(&mut self) {
@@ -5227,6 +5237,97 @@ mod tests {
         assert!(state.popup_pane.is_none());
         assert!(state.retained_scratches.is_empty());
         assert!(!state.terminals.contains_key(&scratch_terminal));
+        assert!(state.terminal_runtime_shutdowns.contains(&scratch_terminal));
+        state.assert_invariants_for_test();
+    }
+
+    #[test]
+    fn stash_visible_retained_scratch_clears_copy_mode_on_scratch() {
+        let mut state = app_with_workspaces(&["a"]);
+        let workspace_id = state.workspaces[0].id.clone();
+        let pane_id = *state.workspaces[0].panes.keys().next().unwrap();
+        let scratch_pane = PaneId::alloc();
+        let scratch_terminal = crate::terminal::TerminalId::alloc();
+        state.terminals.insert(
+            scratch_terminal.clone(),
+            crate::terminal::TerminalState::new(
+                scratch_terminal.clone(),
+                std::path::PathBuf::from("/scratch"),
+            ),
+        );
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id,
+            plugin_id: "test.floax".into(),
+            action_id: "toggle".into(),
+        };
+        state.popup_pane = Some(crate::app::state::PopupPaneState {
+            pane_id: scratch_pane,
+            terminal_id: scratch_terminal,
+            width: None,
+            height: None,
+            retained_key: Some(key.clone()),
+            return_focus: Some(pane_id),
+        });
+        state.copy_mode = Some(crate::app::state::CopyModeState {
+            pane_id: scratch_pane,
+            cursor_row: 0,
+            cursor_col: 0,
+            entry_offset_from_bottom: 0,
+            selection: None,
+            search: Default::default(),
+        });
+        state.mode = Mode::Copy;
+
+        assert!(state.stash_visible_retained_scratch(true));
+
+        assert!(state.copy_mode.is_none());
+        assert_eq!(state.mode, Mode::Terminal);
+        assert!(state.retained_scratches.contains_key(&key));
+        state.assert_invariants_for_test();
+    }
+
+    #[test]
+    fn remove_retained_scratches_for_plugin_clears_copy_mode_on_scratch() {
+        let mut state = app_with_workspaces(&["a"]);
+        let workspace_id = state.workspaces[0].id.clone();
+        let pane_id = *state.workspaces[0].panes.keys().next().unwrap();
+        let scratch_pane = PaneId::alloc();
+        let scratch_terminal = crate::terminal::TerminalId::alloc();
+        state.terminals.insert(
+            scratch_terminal.clone(),
+            crate::terminal::TerminalState::new(
+                scratch_terminal.clone(),
+                std::path::PathBuf::from("/scratch"),
+            ),
+        );
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id,
+            plugin_id: "test.floax".into(),
+            action_id: "toggle".into(),
+        };
+        state.popup_pane = Some(crate::app::state::PopupPaneState {
+            pane_id: scratch_pane,
+            terminal_id: scratch_terminal.clone(),
+            width: None,
+            height: None,
+            retained_key: Some(key),
+            return_focus: Some(pane_id),
+        });
+        state.copy_mode = Some(crate::app::state::CopyModeState {
+            pane_id: scratch_pane,
+            cursor_row: 1,
+            cursor_col: 2,
+            entry_offset_from_bottom: 0,
+            selection: None,
+            search: Default::default(),
+        });
+        state.mode = Mode::Copy;
+
+        state.remove_retained_scratches_for_plugin("test.floax");
+
+        assert!(state.copy_mode.is_none());
+        assert_eq!(state.mode, Mode::Terminal);
+        assert!(state.popup_pane.is_none());
         assert!(state.terminal_runtime_shutdowns.contains(&scratch_terminal));
         state.assert_invariants_for_test();
     }
