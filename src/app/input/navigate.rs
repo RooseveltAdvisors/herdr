@@ -3472,6 +3472,79 @@ navigate_pane_down = "ctrl+j"
         }
     }
 
+    #[tokio::test]
+    async fn edit_scrollback_source_and_command_context_use_visible_retained_scratch() {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &Config::default(),
+            true,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        let mut workspace = Workspace::test_new("test");
+        let root_pane = workspace.tabs[0].root_pane;
+        workspace.tabs[0].runtimes.insert(
+            root_pane,
+            crate::terminal::TerminalRuntime::test_with_scrollback_bytes(
+                40,
+                5,
+                4096,
+                b"TILED_SCROLLBACK_ONLY\n",
+            ),
+        );
+        app.state.workspaces = vec![workspace];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+        let (popup_pane_id, _terminal_id) = app.install_test_popup_runtime(
+            crate::terminal::TerminalRuntime::test_with_scrollback_bytes(
+                40,
+                5,
+                4096,
+                b"FLOAX_SCROLLBACK_ONLY\n",
+            ),
+        );
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: app.state.workspaces[0].id.clone(),
+                plugin_id: "RooseveltAdvisors.herdr-floax".into(),
+                action_id: "floax".into(),
+            },
+            Some(root_pane),
+        );
+
+        let effective_pane_id = app
+            .state
+            .effective_focused_pane_id()
+            .expect("effective pane");
+        let scrollback = app
+            .state
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, effective_pane_id)
+            .expect("effective runtime")
+            .recent_text(usize::MAX);
+        let (env, _cwd) = app.custom_command_env();
+        let env = env.into_iter().collect::<std::collections::HashMap<_, _>>();
+
+        assert_eq!(effective_pane_id, popup_pane_id);
+        assert!(
+            scrollback.contains("FLOAX_SCROLLBACK_ONLY"),
+            "effective scrollback was {scrollback:?}"
+        );
+        assert!(!scrollback.contains("TILED_SCROLLBACK_ONLY"));
+        assert_eq!(
+            env.get("HERDR_ACTIVE_PANE_ID").map(String::as_str),
+            app.public_visible_retained_scratch_id().as_deref()
+        );
+        assert_eq!(
+            env.get("HERDR_ACTIVE_PANE_CWD").map(String::as_str),
+            Some("/popup")
+        );
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(root_pane));
+        assert!(app.state.popup_pane.is_some());
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn edit_scrollback_key_opens_focused_runtime_scrollback_in_editor_pane() {

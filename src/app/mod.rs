@@ -5821,9 +5821,11 @@ last_pane = "prefix+tab"
         app.state.active = Some(0);
         app.state.selected = 0;
         app.state.mode = Mode::Terminal;
+        app.state.keybinds.copy_mode = crate::config::ActionKeybinds::prefix("j");
+        app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 80, 24);
 
         let (popup_runtime, mut popup_rx) = TerminalRuntime::test_with_channel(40, 12);
-        app.install_test_popup_runtime(popup_runtime);
+        let (popup_pane_id, _terminal_id) = app.install_test_popup_runtime(popup_runtime);
         let key = state::RetainedScratchKey {
             workspace_id: app.state.workspaces[0].id.clone(),
             plugin_id: "test.floax".into(),
@@ -5844,6 +5846,60 @@ last_pane = "prefix+tab"
         assert!(tiled_rx.try_recv().is_err());
         assert!(app.state.popup_pane.is_some());
 
+        app.route_client_events(
+            vec![raw_key(
+                KeyCode::Char('j'),
+                KeyModifiers::NONE,
+                KeyEventKind::Press,
+            )],
+            true,
+        );
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state
+                .copy_mode
+                .as_ref()
+                .map(|copy_mode| copy_mode.pane_id),
+            Some(popup_pane_id)
+        );
+        assert!(app.state.popup_pane.is_some());
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(focused));
+
+        app.route_client_events(
+            vec![raw_key(
+                KeyCode::Char('q'),
+                KeyModifiers::NONE,
+                KeyEventKind::Press,
+            )],
+            true,
+        );
+        assert_eq!(app.state.mode, Mode::Terminal);
+        assert!(app.state.popup_pane.is_some());
+        app.route_client_events(
+            vec![raw_key(
+                KeyCode::Char('x'),
+                KeyModifiers::NONE,
+                KeyEventKind::Press,
+            )],
+            true,
+        );
+        assert_eq!(
+            popup_rx
+                .try_recv()
+                .expect("typing returns to Floax")
+                .as_ref(),
+            b"x"
+        );
+        assert!(tiled_rx.try_recv().is_err());
+
+        app.route_client_events(
+            vec![raw_key(
+                KeyCode::Char('b'),
+                KeyModifiers::CONTROL,
+                KeyEventKind::Press,
+            )],
+            true,
+        );
         app.route_client_events(
             vec![raw_key(
                 KeyCode::Char('?'),

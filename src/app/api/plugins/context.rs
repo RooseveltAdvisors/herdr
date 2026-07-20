@@ -432,3 +432,79 @@ fn empty_plugin_context(correlation_id: &str) -> PluginInvocationContext {
         link_handler_id: None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn visible_retained_scratch_is_the_focused_plugin_context_pane() {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &crate::config::Config::default(),
+            true,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        app.state.workspaces = vec![crate::workspace::Workspace::test_new("floax-context")];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        let tiled_pane_id = app.state.workspaces[0]
+            .focused_pane_id()
+            .expect("tiled pane");
+        let (popup_pane_id, _terminal_id) = app.install_test_popup_runtime(
+            crate::terminal::TerminalRuntime::test_with_screen_bytes(
+                37,
+                10,
+                b"FLOAX_CONTEXT_ONLY\r\n",
+            ),
+        );
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: app.state.workspaces[0].id.clone(),
+                plugin_id: "RooseveltAdvisors.herdr-floax".into(),
+                action_id: "floax".into(),
+            },
+            Some(tiled_pane_id),
+        );
+        let public_popup_id = app
+            .public_visible_retained_scratch_id()
+            .expect("retained scratch public id");
+
+        let context = app.current_plugin_context("floax-session-tools");
+
+        assert_eq!(
+            context.focused_pane_id.as_deref(),
+            Some(public_popup_id.as_str())
+        );
+        assert_eq!(context.focused_pane_cwd.as_deref(), Some("/popup"));
+        assert_eq!(app.state.effective_focused_pane_id(), Some(popup_pane_id));
+        assert_eq!(
+            app.state.workspaces[0].focused_pane_id(),
+            Some(tiled_pane_id)
+        );
+
+        let plugin_pane_id =
+            app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+        app.state.workspaces[0].tabs[0]
+            .layout
+            .focus_pane(plugin_pane_id);
+        app.state.plugin_panes.insert(
+            plugin_pane_id,
+            crate::app::state::PluginPaneRecord {
+                plugin_id: "RooseveltAdvisors.herdr-leap".into(),
+                entrypoint: "leap".into(),
+            },
+        );
+
+        assert!(app.state.retained_scratch_is_obscured_by_plugin_pane());
+        assert!(app.state.popup_pane.is_some());
+        let tool_context = app.current_plugin_context("floax-tool-overlay");
+        assert_eq!(
+            tool_context.focused_pane_id.as_deref(),
+            Some(public_popup_id.as_str())
+        );
+    }
+}

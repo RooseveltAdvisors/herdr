@@ -479,7 +479,11 @@ impl App {
         tab.zoomed = overlay.previous_zoomed;
 
         if was_overlay_active && self.state.active == Some(overlay.ws_idx) {
-            self.state.mode = Mode::Terminal;
+            self.state.mode = if self.state.copy_mode_pane_is_focused() {
+                Mode::Copy
+            } else {
+                Mode::Terminal
+            };
         }
     }
 
@@ -2081,6 +2085,65 @@ mod tests {
         assert_eq!(tab.layout.focused(), previous_focus);
         assert!(tab.zoomed);
         assert!(app.overlay_panes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn overlay_exit_restores_visible_retained_scratch_copy_mode() {
+        let mut workspace = crate::workspace::Workspace::test_new("floax-overlay");
+        let previous_focus = workspace.tabs[0].root_pane;
+        let overlay_pane = workspace.test_split(ratatui::layout::Direction::Horizontal);
+        workspace.tabs[0].zoomed = true;
+        let mut app = app_with_overlay(workspace, overlay_pane, previous_focus, false);
+        app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let (popup_pane_id, _terminal_id) = app.install_test_popup_runtime(
+            crate::terminal::TerminalRuntime::test_with_screen_bytes(
+                37,
+                10,
+                b"FLOAX_JUMP_TARGET\r\n",
+            ),
+        );
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: app.state.workspaces[0].id.clone(),
+                plugin_id: "RooseveltAdvisors.herdr-floax".into(),
+                action_id: "floax".into(),
+            },
+            Some(previous_focus),
+        );
+        app.state.plugin_panes.insert(
+            overlay_pane,
+            crate::app::state::PluginPaneRecord {
+                plugin_id: "RooseveltAdvisors.herdr-leap".into(),
+                entrypoint: "leap".into(),
+            },
+        );
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state
+                .copy_mode
+                .as_ref()
+                .map(|copy_mode| copy_mode.pane_id),
+            Some(popup_pane_id)
+        );
+
+        app.handle_internal_event(AppEvent::PaneDied {
+            pane_id: overlay_pane,
+        });
+
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state
+                .copy_mode
+                .as_ref()
+                .map(|copy_mode| copy_mode.pane_id),
+            Some(popup_pane_id)
+        );
+        assert!(app.state.popup_pane.is_some());
+        assert_eq!(
+            app.state.workspaces[0].focused_pane_id(),
+            Some(previous_focus)
+        );
     }
 
     #[test]

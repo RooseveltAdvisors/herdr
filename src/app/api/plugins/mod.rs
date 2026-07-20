@@ -2150,6 +2150,59 @@ command = ["sh", "-c", "printf %s ${{HERDR_PANE_ID-unset}} > '{}'; sleep 1"]
         assert!(app.state.popup_pane.is_none());
         assert!(event_hub.events_after(0).is_empty());
 
+        let (retained_pane_id, _terminal_id) = app.install_test_popup_runtime(
+            crate::terminal::TerminalRuntime::test_with_screen_bytes(
+                77,
+                10,
+                b"RETAINED_PLUGIN_SOURCE\r\n",
+            ),
+        );
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: app.state.workspaces[0].id.clone(),
+                plugin_id: "example.retained".into(),
+                action_id: "toggle".into(),
+            },
+            Some(root_pane),
+        );
+        let open = app.handle_api_request(Request {
+            id: "pane-open-over-retained".into(),
+            method: Method::PluginPaneOpen(PluginPaneOpenParams {
+                plugin_id: "example.popup".into(),
+                entrypoint: "board".into(),
+                placement: None,
+                width: None,
+                height: None,
+                workspace_id: None,
+                target_pane_id: None,
+                direction: None,
+                cwd: None,
+                focus: true,
+                env: std::collections::HashMap::new(),
+            }),
+        });
+        let ResponseResult::PluginPaneOpened { plugin_pane } = response_result(&open) else {
+            panic!("expected retained-source tool overlay: {open}");
+        };
+        let (_, tool_pane_id) = app
+            .parse_pane_id(&plugin_pane.pane.pane_id)
+            .expect("tool pane id");
+        assert_eq!(
+            app.state.popup_pane.as_ref().map(|popup| popup.pane_id),
+            Some(retained_pane_id)
+        );
+        assert!(app.state.plugin_panes.contains_key(&tool_pane_id));
+        assert!(app.state.retained_scratch_is_obscured_by_plugin_pane());
+
+        app.handle_internal_event(crate::events::AppEvent::PaneDied {
+            pane_id: tool_pane_id,
+        });
+        assert_eq!(
+            app.state.popup_pane.as_ref().map(|popup| popup.pane_id),
+            Some(retained_pane_id)
+        );
+        assert!(!app.state.retained_scratch_is_obscured_by_plugin_pane());
+
         for (_, runtime) in app.terminal_runtimes.drain() {
             runtime.shutdown();
         }
