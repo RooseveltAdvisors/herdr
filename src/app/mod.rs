@@ -537,6 +537,9 @@ impl App {
             workspaces,
             active,
             previous_pane_focus: None,
+            current_agent_focus: None,
+            last_agent: None,
+            last_workspace: None,
             selected,
             mode,
             should_quit: false,
@@ -1630,8 +1633,13 @@ impl App {
                     let pressed_key_id = pressed_key_identity(source_id, &key);
                     match key.kind {
                         crossterm::event::KeyEventKind::Press => {
+                            // Mirror async handle_key: retained scratches are terminal-owned in
+                            // Terminal mode. Prefix, Copy, and chrome UI own their input.
                             if self.popup_is_retained_scratch()
-                                && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix)
+                                && !matches!(
+                                    self.state.mode,
+                                    Mode::Terminal | Mode::Prefix | Mode::Copy
+                                )
                             {
                                 self.hide_retained_scratch_for_chrome_mode();
                             }
@@ -1670,7 +1678,10 @@ impl App {
                                 }
                             } else {
                                 if self.popup_is_retained_scratch()
-                                    && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix)
+                                    && !matches!(
+                                        self.state.mode,
+                                        Mode::Terminal | Mode::Prefix | Mode::Copy
+                                    )
                                 {
                                     self.hide_retained_scratch_for_chrome_mode();
                                 }
@@ -1705,6 +1716,11 @@ impl App {
                     }
                 }
                 crate::raw_input::RawInputEvent::Paste(text) => {
+                    if self.popup_is_retained_scratch()
+                        && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix | Mode::Copy)
+                    {
+                        self.hide_retained_scratch_for_chrome_mode();
+                    }
                     if self.try_route_paste_to_popup(&text) {
                     } else if self.state.mode != Mode::Terminal {
                         self.paste_into_active_text_input(&text);

@@ -2156,6 +2156,113 @@ command = ["sh", "-c", "printf %s ${{HERDR_PANE_ID-unset}} > '{}'; sleep 1"]
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn popup_tool_uses_overlay_and_retained_scratch_context_when_scratch_is_visible() {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &crate::config::Config::default(),
+            true,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        app.state.workspaces = vec![crate::workspace::Workspace::test_new("scratch-tool")];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = crate::app::Mode::Terminal;
+        let workspace_id = app.state.workspaces[0].id.clone();
+        let (runtime, _input_rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        let (scratch_pane, _terminal_id) = app.install_test_popup_runtime(runtime);
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id,
+                plugin_id: "example.scratch".into(),
+                action_id: "toggle".into(),
+            },
+            None,
+        );
+        let scratch_public = app
+            .public_visible_retained_scratch_id()
+            .expect("scratch public id");
+
+        let root = unique_temp_path("plugin-popup-over-retained-scratch");
+        let env_capture = root.join("active-pane.txt");
+        let manifest = format!(
+            r#"
+id = "example.popup-over-scratch"
+name = "Popup over scratch"
+version = "0.1.0"
+min_herdr_version = "0.7.4"
+platforms = ["linux", "macos"]
+
+[[panes]]
+id = "tool"
+title = "Scratch tool"
+placement = "popup"
+command = ["sh", "-c", "printf %s \"$HERDR_PLUGIN_CONTEXT_JSON\" > '{}'; sleep 5"]
+"#,
+            env_capture.display()
+        );
+        write_manifest_content(&root, &manifest);
+        link_manifest(&mut app, &root);
+
+        let response = app.handle_api_request(Request {
+            id: "open-over-scratch".into(),
+            method: Method::PluginPaneOpen(PluginPaneOpenParams {
+                plugin_id: "example.popup-over-scratch".into(),
+                entrypoint: "tool".into(),
+                placement: None,
+                width: Some(crate::popup_size::PopupSize::Percent(100)),
+                height: Some(crate::popup_size::PopupSize::Percent(100)),
+                workspace_id: None,
+                target_pane_id: None,
+                direction: None,
+                cwd: None,
+                focus: true,
+                env: std::collections::HashMap::new(),
+            }),
+        });
+
+        let ResponseResult::PluginPaneOpened { plugin_pane } = response_result(&response) else {
+            panic!("expected adaptive overlay response: {response}");
+        };
+        assert_eq!(plugin_pane.plugin_id, "example.popup-over-scratch");
+        let context: PluginInvocationContext =
+            serde_json::from_str(&read_capture_when_ready(&env_capture, || {
+                app.drain_internal_events();
+            }))
+            .expect("plugin context json");
+        assert_eq!(
+            context.focused_pane_id.as_deref(),
+            Some(scratch_public.as_str())
+        );
+        assert_eq!(
+            app.state.popup_pane.as_ref().map(|popup| popup.pane_id),
+            Some(scratch_pane)
+        );
+        assert!(app.state.retained_scratches.is_empty());
+        let tool_pane = app.state.workspaces[0]
+            .focused_pane_id()
+            .expect("tool pane");
+        assert!(app.state.plugin_panes.contains_key(&tool_pane));
+        assert!(app.state.retained_scratch_is_obscured_by_plugin_pane());
+        assert!(app.state.workspaces[0].tabs[0].zoomed);
+
+        app.handle_internal_event(crate::events::AppEvent::PaneDied { pane_id: tool_pane });
+        assert_eq!(
+            app.state.popup_pane.as_ref().map(|popup| popup.pane_id),
+            Some(scratch_pane)
+        );
+        assert!(!app.state.retained_scratch_is_obscured_by_plugin_pane());
+
+        for (_, runtime) in app.terminal_runtimes.drain() {
+            runtime.shutdown();
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn manifest_action_list_and_invoke_with_context() {
         let mut app = test_app();

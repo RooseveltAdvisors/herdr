@@ -338,6 +338,12 @@
           "description": "Select the next workspace. Unset by default."
         },
         {
+          "key": "keys.last_workspace",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Toggle back to the last selected workspace. Unset by default."
+        },
+        {
           "key": "keys.previous_agent",
           "type": "keybinding",
           "default": "unset",
@@ -348,6 +354,12 @@
           "type": "keybinding",
           "default": "unset",
           "description": "Focus the next agent shown in the agent panel. Unset by default."
+        },
+        {
+          "key": "keys.last_agent",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Toggle back to the last selected agent. Unset by default."
         },
         {
           "key": "keys.next_agent_in_workspace",

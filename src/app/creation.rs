@@ -467,6 +467,50 @@ impl App {
         })
     }
 
+    pub(super) fn visible_retained_scratch_pane_info(
+        &self,
+    ) -> Option<crate::api::schema::PaneInfo> {
+        let ws_idx = self.state.active?;
+        let workspace = self.state.workspaces.get(ws_idx)?;
+        let popup = self.state.visible_retained_scratch()?;
+        let terminal = self.state.terminals.get(&popup.terminal_id)?;
+        let runtime = self.terminal_runtimes.get(&popup.terminal_id)?;
+        let scroll = runtime
+            .scroll_metrics()
+            .map(|metrics| crate::api::schema::PaneScrollInfo {
+                offset_from_bottom: metrics.offset_from_bottom as u64,
+                max_offset_from_bottom: metrics.max_offset_from_bottom as u64,
+                viewport_rows: metrics.viewport_rows as u64,
+            });
+        let presentation = terminal.effective_presentation();
+        Some(crate::api::schema::PaneInfo {
+            pane_id: self.public_visible_retained_scratch_id()?,
+            terminal_id: terminal.id.to_string(),
+            workspace_id: self.public_workspace_id(ws_idx),
+            tab_id: self.public_tab_id(ws_idx, workspace.active_tab_index())?,
+            focused: true,
+            cwd: runtime
+                .cwd()
+                .or_else(|| Some(terminal.cwd.clone()))
+                .map(|cwd| cwd.display().to_string()),
+            foreground_cwd: runtime
+                .foreground_cwd()
+                .map(|cwd| cwd.display().to_string()),
+            label: terminal.manual_label.clone(),
+            agent: terminal.effective_agent_label().map(str::to_string),
+            title: presentation.title,
+            terminal_title: terminal.terminal_title.clone(),
+            terminal_title_stripped: terminal.terminal_title_stripped(),
+            display_agent: presentation.display_agent,
+            agent_status: pane_agent_status(terminal.state, false),
+            state_labels: presentation.state_labels,
+            tokens: terminal.metadata_tokens.values(),
+            agent_session: terminal_agent_session_info(terminal),
+            scroll,
+            revision: terminal.revision,
+        })
+    }
+
     pub(super) fn lookup_runtime(
         &self,
         ws_idx: usize,

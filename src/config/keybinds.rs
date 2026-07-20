@@ -324,8 +324,10 @@ pub struct Keybinds {
     pub open_notification_target: ActionKeybinds,
     pub previous_workspace: ActionKeybinds,
     pub next_workspace: ActionKeybinds,
+    pub last_workspace: ActionKeybinds,
     pub previous_agent: ActionKeybinds,
     pub next_agent: ActionKeybinds,
+    pub last_agent: ActionKeybinds,
     pub next_agent_in_workspace: ActionKeybinds,
     pub focus_agent: Vec<IndexedKeybind>,
     pub new_tab: ActionKeybinds,
@@ -488,8 +490,10 @@ impl Config {
             open_notification_target: empty_action!(),
             previous_workspace: empty_action!(),
             next_workspace: empty_action!(),
+            last_workspace: empty_action!(),
             previous_agent: empty_action!(),
             next_agent: empty_action!(),
+            last_agent: empty_action!(),
             next_agent_in_workspace: empty_action!(),
             focus_agent: Vec::new(),
             new_tab: empty_action!(),
@@ -616,8 +620,10 @@ impl Config {
             );
             apply_action!(keybinds.previous_workspace, previous_workspace, source);
             apply_action!(keybinds.next_workspace, next_workspace, source);
+            apply_action!(keybinds.last_workspace, last_workspace, source);
             apply_action!(keybinds.previous_agent, previous_agent, source);
             apply_action!(keybinds.next_agent, next_agent, source);
+            apply_action!(keybinds.last_agent, last_agent, source);
             apply_action!(
                 keybinds.next_agent_in_workspace,
                 next_agent_in_workspace,
@@ -1661,6 +1667,41 @@ next_tab = "prefix+n"
     fn back_and_forth_keybinds_are_unset_by_default() {
         let kb = Config::default().keybinds();
         assert!(kb.last_pane.bindings.is_empty());
+        assert!(kb.last_agent.bindings.is_empty());
+        assert!(kb.last_workspace.bindings.is_empty());
+    }
+
+    #[test]
+    fn last_agent_and_workspace_bindings_preserve_l_vs_shift_l() {
+        let config: Config = toml::from_str(
+            r#"
+[keys]
+focus_pane_right = ""
+swap_pane_right = ""
+last_agent = "prefix+l"
+last_workspace = "prefix+shift+l"
+"#,
+        )
+        .unwrap();
+        let kb = config.keybinds();
+
+        assert_eq!(
+            binding_triggers(&kb.last_agent),
+            vec![BindingTrigger::Prefix((
+                KeyCode::Char('l'),
+                KeyModifiers::empty()
+            ))]
+        );
+        assert_eq!(
+            binding_triggers(&kb.last_workspace),
+            vec![BindingTrigger::Prefix((
+                KeyCode::Char('l'),
+                KeyModifiers::SHIFT
+            ))]
+        );
+        assert!(kb.next_agent.bindings.is_empty());
+        assert!(kb.next_agent_in_workspace.bindings.is_empty());
+        assert!(kb.next_workspace.bindings.is_empty());
     }
 
     #[test]

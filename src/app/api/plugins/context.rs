@@ -307,9 +307,15 @@ impl App {
         let tab_idx = ws.active_tab_index();
         let tab_id = self.public_tab_id(ws_idx, tab_idx);
         let tab_label = ws.tab_display_name(tab_idx);
-        let focused_pane = ws
-            .focused_pane_id()
-            .and_then(|pane_id| self.pane_info(ws_idx, pane_id));
+        let focused_pane = if self.state.active == Some(ws_idx) {
+            self.visible_retained_scratch_pane_info().or_else(|| {
+                ws.focused_pane_id()
+                    .and_then(|pane_id| self.pane_info(ws_idx, pane_id))
+            })
+        } else {
+            ws.focused_pane_id()
+                .and_then(|pane_id| self.pane_info(ws_idx, pane_id))
+        };
         self.plugin_context_from_parts(
             ws_idx,
             workspace,

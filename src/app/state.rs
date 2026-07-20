@@ -1455,6 +1455,9 @@ pub struct AppState {
     pub workspaces: Vec<Workspace>,
     pub active: Option<usize>,
     pub(crate) previous_pane_focus: Option<PaneFocusTarget>,
+    pub(crate) current_agent_focus: Option<PaneFocusTarget>,
+    pub(crate) last_agent: Option<PaneFocusTarget>,
+    pub(crate) last_workspace: Option<String>,
     pub selected: usize,
     pub mode: Mode,
     pub should_quit: bool,
@@ -1739,6 +1742,17 @@ impl AppState {
         ws_idx: usize,
         pane_id: crate::layout::PaneId,
     ) -> Option<&'a crate::terminal::TerminalRuntime> {
+        if let Some(popup) = self.visible_retained_scratch().filter(|popup| {
+            popup.pane_id == pane_id
+                && self.workspaces.get(ws_idx).is_some_and(|workspace| {
+                    popup
+                        .retained_key
+                        .as_ref()
+                        .is_some_and(|key| key.workspace_id == workspace.id)
+                })
+        }) {
+            return terminal_runtimes.get(&popup.terminal_id);
+        }
         #[cfg(test)]
         if let Some(runtime) = self.workspaces.get(ws_idx)?.test_runtimes.get(&pane_id) {
             return Some(runtime);
@@ -1785,6 +1799,47 @@ impl AppState {
         let ws = self.workspaces.get(ws_idx)?;
         let pane_id = ws.focused_pane_id()?;
         self.runtime_for_pane_in_workspace(terminal_runtimes, ws_idx, pane_id)
+    }
+
+    /// The retained scratch is the effective pane focus while it is visible. Tiled focus remains
+    /// unchanged underneath so hiding the scratch can return to it.
+    pub(crate) fn visible_retained_scratch(&self) -> Option<&PopupPaneState> {
+        let popup = self.popup_pane.as_ref()?;
+        let key = popup.retained_key.as_ref()?;
+        let ws_idx = self.active?;
+        (self.workspaces.get(ws_idx)?.id == key.workspace_id).then_some(popup)
+    }
+
+    pub(crate) fn effective_focused_pane_id(&self) -> Option<PaneId> {
+        self.visible_retained_scratch()
+            .map(|popup| popup.pane_id)
+            .or_else(|| {
+                self.active
+                    .and_then(|ws_idx| self.workspaces.get(ws_idx))
+                    .and_then(crate::workspace::Workspace::focused_pane_id)
+            })
+    }
+
+    pub(crate) fn pane_inner_rect_by_id(&self, pane_id: PaneId) -> Option<Rect> {
+        if self
+            .visible_retained_scratch()
+            .is_some_and(|popup| popup.pane_id == pane_id)
+        {
+            return crate::ui::popup_pane_rects(self, self.view.terminal_area)
+                .map(|(_, inner)| inner);
+        }
+        self.pane_info_by_id(pane_id).map(|info| info.inner_rect)
+    }
+
+    /// A focused plugin pane temporarily covers a retained scratch while using it as its source.
+    /// The scratch remains live and becomes interactive again when the tool pane exits.
+    pub(crate) fn retained_scratch_is_obscured_by_plugin_pane(&self) -> bool {
+        self.visible_retained_scratch().is_some()
+            && self
+                .active
+                .and_then(|ws_idx| self.workspaces.get(ws_idx))
+                .and_then(crate::workspace::Workspace::focused_pane_id)
+                .is_some_and(|pane_id| self.plugin_panes.contains_key(&pane_id))
     }
 
     pub fn is_active_pane(
@@ -1837,6 +1892,9 @@ impl AppState {
             workspaces: Vec::new(),
             active: None,
             previous_pane_focus: None,
+            current_agent_focus: None,
+            last_agent: None,
+            last_workspace: None,
             selected: 0,
             mode: Mode::Navigate,
             should_quit: false,
@@ -2052,6 +2110,18 @@ impl AppState {
                 "empty app state must not keep previous pane focus"
             );
             assert!(
+                self.current_agent_focus.is_none(),
+                "empty app state must not keep current agent focus"
+            );
+            assert!(
+                self.last_agent.is_none(),
+                "empty app state must not keep last agent focus"
+            );
+            assert!(
+                self.last_workspace.is_none(),
+                "empty app state must not keep last workspace"
+            );
+            assert!(
                 self.plugin_panes.is_empty(),
                 "empty app state must not keep plugin pane records"
             );
@@ -2202,6 +2272,18 @@ impl AppState {
         }
         if let Some(focus) = &self.previous_pane_focus {
             assert_workspace_pane(&focus.workspace_id, focus.pane_id, "previous pane focus");
+        }
+        if let Some(focus) = &self.current_agent_focus {
+            assert_workspace_pane(&focus.workspace_id, focus.pane_id, "current agent focus");
+        }
+        if let Some(focus) = &self.last_agent {
+            assert_workspace_pane(&focus.workspace_id, focus.pane_id, "last agent focus");
+        }
+        if let Some(workspace_id) = &self.last_workspace {
+            assert!(
+                workspace_ids.contains(workspace_id),
+                "last workspace references missing workspace {workspace_id}"
+            );
         }
         if let Some(toast) = &self.toast {
             if let Some(target) = &toast.target {

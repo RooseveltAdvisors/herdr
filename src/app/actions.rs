@@ -278,6 +278,44 @@ impl AppState {
         Some((ws_idx, tab_idx))
     }
 
+    fn pane_focus_target_is_agent(&self, target: &PaneFocusTarget) -> bool {
+        let Some(ws) = self
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.id == target.workspace_id)
+        else {
+            return false;
+        };
+        ws.terminal_id(target.pane_id)
+            .and_then(|terminal_id| self.terminals.get(terminal_id))
+            .is_some_and(crate::terminal::TerminalState::is_agent_terminal)
+    }
+
+    fn record_agent_focus(&mut self, target: Option<&PaneFocusTarget>) {
+        let Some(target) = target.filter(|target| self.pane_focus_target_is_agent(target)) else {
+            return;
+        };
+        if self.current_agent_focus.as_ref() != Some(target) {
+            self.last_agent = self.current_agent_focus.replace(target.clone());
+        }
+    }
+
+    fn record_focus_history(
+        &mut self,
+        previous: Option<&PaneFocusTarget>,
+        current: Option<&PaneFocusTarget>,
+    ) {
+        if let (Some(previous), Some(current)) = (previous, current) {
+            if previous.workspace_id != current.workspace_id {
+                self.last_workspace = Some(previous.workspace_id.clone());
+            }
+        }
+        // Recording the previous target first seeds the MRU when the initially focused agent
+        // predates this process's first focus change.
+        self.record_agent_focus(previous);
+        self.record_agent_focus(current);
+    }
+
     pub(crate) fn record_pane_focus_change(
         &mut self,
         previous: Option<PaneFocusTarget>,
@@ -292,6 +330,7 @@ impl AppState {
             pane_id,
         };
         if previous.as_ref() != Some(&target) {
+            self.record_focus_history(previous.as_ref(), Some(&target));
             self.previous_pane_focus = previous;
             self.sync_visible_retained_scratch_return_focus();
         }
@@ -300,6 +339,7 @@ impl AppState {
     fn record_pane_focus_after_navigation(&mut self, previous: Option<PaneFocusTarget>) {
         let current = self.current_pane_focus_target();
         if previous != current {
+            self.record_focus_history(previous.as_ref(), current.as_ref());
             self.previous_pane_focus = previous;
             self.sync_visible_retained_scratch_return_focus();
         }
@@ -332,20 +372,23 @@ impl AppState {
         if self.copy_mode.is_some() {
             self.clear_copy_mode_selection();
         }
-        self.switch_workspace_tab(ws_idx, tab_idx);
-        if let Some(tab) = self
+        self.switch_workspace_tab_internal(ws_idx, tab_idx, false);
+        let focused = if let Some(tab) = self
             .workspaces
             .get_mut(ws_idx)
             .and_then(|ws| ws.tabs.get_mut(tab_idx))
         {
             tab.layout.focus_pane(pane_id);
-            self.previous_pane_focus = previous;
+            true
+        } else {
+            false
+        };
+        if focused {
+            self.record_pane_focus_change(previous, ws_idx, pane_id);
             self.mark_session_dirty();
             self.sync_copy_mode_with_focus();
-            self.sync_visible_retained_scratch_return_focus();
-            return true;
         }
-        false
+        focused
     }
 
     #[cfg(test)]
@@ -1204,6 +1247,15 @@ impl AppState {
     }
 
     pub(crate) fn switch_workspace_tab(&mut self, ws_idx: usize, tab_idx: usize) -> bool {
+        self.switch_workspace_tab_internal(ws_idx, tab_idx, true)
+    }
+
+    fn switch_workspace_tab_internal(
+        &mut self,
+        ws_idx: usize,
+        tab_idx: usize,
+        record_focus_history: bool,
+    ) -> bool {
         if ws_idx >= self.workspaces.len() {
             return false;
         }
@@ -1234,7 +1286,9 @@ impl AppState {
         }
         self.tab_scroll_follow_active = true;
         self.refresh_tab_bar_view();
-        self.record_pane_focus_after_navigation(previous_focus);
+        if record_focus_history {
+            self.record_pane_focus_after_navigation(previous_focus);
+        }
         self.sync_selection_after_focus_navigation();
         true
     }
@@ -1796,6 +1850,20 @@ impl AppState {
         {
             self.previous_pane_focus = None;
         }
+        if self
+            .current_agent_focus
+            .as_ref()
+            .is_some_and(|focus| pane_ids.contains(&focus.pane_id))
+        {
+            self.current_agent_focus = None;
+        }
+        if self
+            .last_agent
+            .as_ref()
+            .is_some_and(|focus| pane_ids.contains(&focus.pane_id))
+        {
+            self.last_agent = None;
+        }
         for pane_id in pane_ids {
             self.plugin_panes.remove(&pane_id);
             self.pane_graphics_layers.remove(&pane_id);
@@ -1815,6 +1883,28 @@ impl AppState {
         &mut self,
         workspace_ids: &std::collections::HashSet<String>,
     ) {
+        if self
+            .last_workspace
+            .as_ref()
+            .is_some_and(|workspace_id| workspace_ids.contains(workspace_id))
+        {
+            self.last_workspace = None;
+        }
+        if self
+            .current_agent_focus
+            .as_ref()
+            .is_some_and(|focus| workspace_ids.contains(&focus.workspace_id))
+        {
+            self.current_agent_focus = None;
+        }
+        if self
+            .last_agent
+            .as_ref()
+            .is_some_and(|focus| workspace_ids.contains(&focus.workspace_id))
+        {
+            self.last_agent = None;
+        }
+
         let visible_matches = self
             .popup_pane
             .as_ref()
@@ -2082,6 +2172,48 @@ impl AppState {
                 ids[(pos + 1) % ids.len()]
             };
             self.focus_pane_in_workspace(ws_idx, target);
+        }
+    }
+
+    pub(crate) fn last_agent_focus_target(&mut self) -> Option<(usize, PaneId)> {
+        let current = self.current_pane_focus_target();
+        self.record_agent_focus(current.as_ref());
+        let target = self.last_agent.clone()?;
+        let Some((ws_idx, _tab_idx)) = self.pane_focus_target_indices(&target) else {
+            self.last_agent = None;
+            return None;
+        };
+        if !self.pane_focus_target_is_agent(&target) {
+            self.last_agent = None;
+            return None;
+        }
+        (current.as_ref() != Some(&target)).then_some((ws_idx, target.pane_id))
+    }
+
+    pub(crate) fn last_workspace_index(&mut self) -> Option<usize> {
+        let workspace_id = self.last_workspace.clone()?;
+        let Some(ws_idx) = self
+            .workspaces
+            .iter()
+            .position(|workspace| workspace.id == workspace_id)
+        else {
+            self.last_workspace = None;
+            return None;
+        };
+        (self.active != Some(ws_idx)).then_some(ws_idx)
+    }
+
+    #[cfg(test)]
+    pub fn last_agent(&mut self) {
+        if let Some((ws_idx, pane_id)) = self.last_agent_focus_target() {
+            self.focus_pane_in_workspace(ws_idx, pane_id);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn last_workspace(&mut self) {
+        if let Some(ws_idx) = self.last_workspace_index() {
+            self.switch_workspace(ws_idx);
         }
     }
 
@@ -4376,6 +4508,69 @@ mod tests {
                 ))
             })
             .expect("agent state transition should update pane state");
+    }
+
+    #[test]
+    fn last_workspace_toggles_only_the_two_most_recent_workspaces() {
+        let mut state = app_with_workspaces(&["one", "two", "three"]);
+
+        let second_id = state.workspaces[1].id.clone();
+        let third_id = state.workspaces[2].id.clone();
+        state.switch_workspace(1);
+        state.switch_workspace(2);
+        assert_eq!(state.active, Some(2));
+        assert_eq!(state.last_workspace.as_deref(), Some(second_id.as_str()));
+
+        state.last_workspace();
+        assert_eq!(state.active, Some(1));
+        assert_eq!(state.last_workspace.as_deref(), Some(third_id.as_str()));
+
+        state.last_workspace();
+        assert_eq!(state.active, Some(2));
+        assert_eq!(state.last_workspace.as_deref(), Some(second_id.as_str()));
+        state.assert_invariants_for_test();
+    }
+
+    #[test]
+    fn last_agent_toggles_only_the_two_most_recent_agents() {
+        let mut workspace = Workspace::test_new("agents");
+        let first = workspace.tabs[0].root_pane;
+        let second = workspace.test_split(Direction::Horizontal);
+        let third = workspace.test_split(Direction::Vertical);
+        workspace.tabs[0].layout.focus_pane(first);
+
+        let mut state = AppState::test_new();
+        state.workspaces = vec![workspace];
+        state.ensure_test_terminals();
+        state.active = Some(0);
+        state.selected = 0;
+        state.mode = Mode::Terminal;
+        mark_agent(&mut state, 0, 0, first);
+        mark_agent(&mut state, 0, 0, second);
+        mark_agent(&mut state, 0, 0, third);
+
+        assert!(state.focus_pane_in_workspace(0, second));
+        assert!(state.focus_pane_in_workspace(0, third));
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(third));
+        assert_eq!(
+            state.last_agent.as_ref().map(|focus| focus.pane_id),
+            Some(second)
+        );
+
+        state.last_agent();
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(second));
+        assert_eq!(
+            state.last_agent.as_ref().map(|focus| focus.pane_id),
+            Some(third)
+        );
+
+        state.last_agent();
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(third));
+        assert_eq!(
+            state.last_agent.as_ref().map(|focus| focus.pane_id),
+            Some(second)
+        );
+        state.assert_invariants_for_test();
     }
 
     #[test]

@@ -69,7 +69,7 @@ impl App {
         if !self.popup_is_retained_scratch() {
             return false;
         }
-        if matches!(self.state.mode, Mode::Terminal | Mode::Prefix) {
+        if matches!(self.state.mode, Mode::Terminal | Mode::Prefix | Mode::Copy) {
             return false;
         }
         let mode = self.state.mode;
@@ -155,8 +155,12 @@ impl App {
         if self.state.popup_pane.is_none() {
             return false;
         }
-        // One-shot popups always consume paste. Retained scratches only in Terminal.
-        if self.popup_is_retained_scratch() && self.state.mode != Mode::Terminal {
+        // One-shot popups always consume paste. A plugin tool covering a retained scratch owns
+        // input while the scratch remains its live source.
+        if self.popup_is_retained_scratch()
+            && (self.state.mode != Mode::Terminal
+                || self.state.retained_scratch_is_obscured_by_plugin_pane())
+        {
             return false;
         }
         let Some(runtime) = self.popup_runtime() else {
@@ -599,6 +603,33 @@ mod tests {
 
         assert!(app.hide_retained_scratch());
         assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(root_pane));
+    }
+
+    #[tokio::test]
+    async fn retained_scratch_stays_visible_as_copy_mode_target_but_hides_for_chrome() {
+        let mut app = app_with_popup();
+        let original = app.state.popup_pane.take().expect("placeholder popup");
+        app.state.terminals.remove(&original.terminal_id);
+        let (runtime, _input_rx) = TerminalRuntime::test_with_channel(80, 24);
+        let (pane_id, _terminal_id) = app.install_test_popup_runtime(runtime);
+        let key = retained_key(&app, "copy");
+        app.mark_test_popup_retained(key.clone(), None);
+        app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 100, 30);
+
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state.copy_mode.as_ref().map(|copy| copy.pane_id),
+            Some(pane_id)
+        );
+        assert!(app.state.popup_pane.is_some());
+        assert!(!app.hide_retained_scratch_for_chrome_mode());
+
+        app.state.mode = Mode::Settings;
+        assert!(app.hide_retained_scratch_for_chrome_mode());
+        assert!(app.state.popup_pane.is_none());
+        assert!(app.state.retained_scratches.contains_key(&key));
     }
 
     #[test]

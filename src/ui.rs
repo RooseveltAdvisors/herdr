@@ -1350,7 +1350,10 @@ copy_mode = "prefix+j"
 focus_pane_down = ""
 goto = "prefix+w"
 workspace_picker = ""
-next_workspace = "prefix+l"
+focus_pane_right = ""
+swap_pane_right = ""
+last_agent = "prefix+l"
+last_workspace = "prefix+shift+l"
 
 [[keys.command]]
 key = "prefix+f"
@@ -1370,8 +1373,20 @@ type = "plugin_action"
 command = "example.floax.toggle"
 description = "floax toggle"
 
+[[keys.command]]
+key = "prefix+g"
+type = "popup"
+command = "lazygit"
+description = "lazygit"
+
+[[keys.command]]
+key = "prefix+shift+g"
+type = "pane"
+command = "gh dash"
+description = "gh-dash"
+
 [ui]
-prefix_hint_keys = ["f", "j", "space", "w", "p", "l"]
+prefix_hint_keys = ["f", "j", "space", "w", "p", "l", "shift+l", "g", "shift+g"]
 "#,
         )
         .expect("config parses");
@@ -1431,7 +1446,19 @@ prefix_hint_keys = ["f", "j", "space", "w", "p", "l"]
                 },
                 super::menus::PrefixHint {
                     key: "l".into(),
-                    description: "next workspace".into(),
+                    description: "last agent".into(),
+                },
+                super::menus::PrefixHint {
+                    key: "shift+l".into(),
+                    description: "last workspace".into(),
+                },
+                super::menus::PrefixHint {
+                    key: "g".into(),
+                    description: "lazygit".into(),
+                },
+                super::menus::PrefixHint {
+                    key: "shift+g".into(),
+                    description: "gh-dash".into(),
                 },
             ]
         );
@@ -1456,6 +1483,9 @@ prefix_hint_keys = ["f", "j", "space", "w", "p", "l"]
         assert!(row.contains("w"));
         assert!(row.contains("p"));
         assert!(row.contains("l"));
+        assert!(row.contains("shift+l"));
+        assert!(row.contains("g"));
+        assert!(row.contains("shift+g"));
         assert!(!row.contains("leap open"));
         assert!(!row.contains("copy mode"));
         assert!(!row.contains("session navigator"));

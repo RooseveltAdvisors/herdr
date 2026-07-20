@@ -79,12 +79,12 @@ impl App {
         key: TerminalKey,
     ) -> Option<super::TerminalInputTarget> {
         if self.popup_is_retained_scratch()
-            && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix)
+            && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix | Mode::Copy)
         {
             self.hide_retained_scratch_for_chrome_mode();
         }
         // One-shot popups always consume keys. Retained scratches consume keys only in
-        // Terminal mode; Prefix and other chrome modes are UI-owned.
+        // Terminal mode; Prefix, Copy, and chrome modes are UI-owned.
         if self.state.popup_pane.is_some()
             && !(self.popup_is_retained_scratch() && self.state.mode != Mode::Terminal)
         {
@@ -142,13 +142,15 @@ impl App {
 
     pub(super) async fn handle_paste(&mut self, text: String) {
         if self.popup_is_retained_scratch()
-            && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix)
+            && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix | Mode::Copy)
         {
             self.hide_retained_scratch_for_chrome_mode();
         }
-        // One-shot popups always consume paste. Retained scratches only in Terminal mode.
+        // One-shot popups always consume paste. Plugin tools covering retained scratches own it.
         if self.state.popup_pane.is_some()
-            && !(self.popup_is_retained_scratch() && self.state.mode != Mode::Terminal)
+            && !(self.popup_is_retained_scratch()
+                && (self.state.mode != Mode::Terminal
+                    || self.state.retained_scratch_is_obscured_by_plugin_pane()))
         {
             if let Some(runtime) = self.popup_runtime() {
                 let _ = runtime.send_paste(text).await;
@@ -319,10 +321,10 @@ impl App {
 
         if self.state.popup_pane.is_some() {
             if self.popup_is_retained_scratch()
-                && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix)
+                && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix | Mode::Copy)
             {
                 self.hide_retained_scratch_for_chrome_mode();
-            } else {
+            } else if !self.state.retained_scratch_is_obscured_by_plugin_pane() {
                 self.handle_popup_mouse(mouse);
                 return;
             }

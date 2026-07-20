@@ -30,6 +30,7 @@
 - Added a permission-checked plugin API for workspace-local retained floating scratch shells with adaptive popup geometry, toggle-to-hide, and PTY state preservation.
 - Added `pane.copy_mode_jump` so visual picker plugins can enter copy mode at a revision-checked visible cell after a popup exits.
 - Added optional `keys.next_agent_in_workspace` to cycle agents inside the active workspace using the current Agent-panel order.
+- Added optional `keys.last_agent` and `keys.last_workspace` actions for MRU back-and-forth toggles without cycling the full agent or workspace list.
 - Added optional `ui.prefix_hint_keys` to pin selected prefix-mode bindings into the compact prefix hint bar.
 - Added a live-agent CLI facade with named `start`, atomic `prompt`, logical `send-keys`, and server-owned `wait` workflows. Agent startup targets an existing pane without changing topology, validates the requested interactive agent kind and strict agent name, and accepts native arguments after `--`.
 - Added transient declarative Agent view queries through `agent.view.set/clear`; filtered and sorted views now define sidebar, mobile, mouse, and agent-keybind navigation order.
@@ -48,6 +49,7 @@
 - Linux sound notifications now terminate and reap audio players that do not exit, preventing unavailable audio from leaving CPU-bound `mpg123` processes behind. (#1622)
 - Oversized bracketed text pastes are now rejected with a client-local notification instead of disconnecting the client. (#1665)
 - Agent prompt waits now report `agent_prompt_stalled` after five seconds without an observed state change instead of waiting indefinitely after an ineffective submission.
+- Retained scratch shells now remain the target for copy mode, visual picker plugins, token extraction, and scrollback editing; chrome modes still hide the scratch.
 - `herdr config check` now reports unknown config keys with their full paths instead of treating ignored typos as valid configuration. (#1573)
 - Codex panes with customized static terminal titles now fall back to the live working footer instead of remaining idle, while OSC activity remains preferred. (#1563)
 - Grok panes now preserve working and blocked state from terminal signals and pinned background-work status instead of falling back to idle mid-turn.

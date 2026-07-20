@@ -449,6 +449,9 @@ workspace-local retained shell. Plugin actions normally omit identity flags:
 Herdr injects `HERDR_PLUGIN_ID`, `HERDR_PLUGIN_ACTION_ID`, and
 `HERDR_WORKSPACE_ID`. The action must declare `retained_scratch = true` in its
 manifest. Width and height accept cells or percentages and default to `80%`.
+While visible, the scratch is the effective plugin source and has an ephemeral
+pane ID accepted by `pane current`, `pane get`, `pane layout`, `pane
+process-info`, `pane read`, and `pane copy-mode-jump`.
 
 Logs:
 

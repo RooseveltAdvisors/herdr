@@ -235,7 +235,9 @@ impl App {
     }
 
     fn prepare_popup_key_forward(&mut self, key: TerminalKey) -> PreparedPopupInput {
-        if self.state.popup_pane.is_none() {
+        if self.state.popup_pane.is_none()
+            || self.state.retained_scratch_is_obscured_by_plugin_pane()
+        {
             return PreparedPopupInput::NotOpen;
         }
         if self.popup_is_retained_scratch() && self.state.is_prefix_key(key) {

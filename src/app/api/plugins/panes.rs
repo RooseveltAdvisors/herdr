@@ -11,10 +11,19 @@ impl App {
     pub(super) fn open_plugin_popup_pane(
         &mut self,
         id: String,
-        params: PluginPaneOpenParams,
+        mut params: PluginPaneOpenParams,
         plugin: &InstalledPluginInfo,
         pane: PluginManifestPane,
     ) -> String {
+        if self.state.visible_retained_scratch().is_some() {
+            // A retained scratch already occupies the session-modal popup slot. Run the tool as a
+            // temporary zoomed overlay instead: it keeps the scratch alive as the invocation
+            // source, covers it while active, and reveals it again when the tool exits.
+            params.width = None;
+            params.height = None;
+            return self.open_plugin_overlay_pane(id, params, plugin, pane);
+        }
+
         let context = self.current_plugin_context("plugin-pane");
         let extra_env =
             match self.plugin_pane_launch_env(plugin, &pane.id, params.env.clone(), &context) {

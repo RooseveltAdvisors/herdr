@@ -33,31 +33,27 @@ impl AppState {
         let Some(ws_idx) = self.active else {
             return;
         };
-        let Some(pane_id) = self
-            .workspaces
-            .get(ws_idx)
-            .and_then(|ws| ws.focused_pane_id())
-        else {
+        let Some(pane_id) = self.effective_focused_pane_id() else {
             return;
         };
-        let Some(info) = self.pane_info_by_id(pane_id).cloned() else {
+        let Some(inner_rect) = self.pane_inner_rect_by_id(pane_id) else {
             return;
         };
-        if info.inner_rect.width == 0 || info.inner_rect.height == 0 {
+        if inner_rect.width == 0 || inner_rect.height == 0 {
             return;
         }
 
         let cursor = self
             .runtime_for_pane_in_workspace(terminal_runtimes, ws_idx, pane_id)
-            .and_then(|rt| rt.cursor_state(info.inner_rect, true))
+            .and_then(|rt| rt.cursor_state(inner_rect, true))
             .filter(|cursor| cursor.visible)
             .map(|cursor| {
                 (
-                    cursor.y.saturating_sub(info.inner_rect.y),
-                    cursor.x.saturating_sub(info.inner_rect.x),
+                    cursor.y.saturating_sub(inner_rect.y),
+                    cursor.x.saturating_sub(inner_rect.x),
                 )
             })
-            .unwrap_or_else(|| (info.inner_rect.height.saturating_sub(1), 0));
+            .unwrap_or_else(|| (inner_rect.height.saturating_sub(1), 0));
         let entry_offset_from_bottom = self
             .pane_scroll_metrics(terminal_runtimes, pane_id)
             .map_or(0, |metrics| metrics.offset_from_bottom);
@@ -65,12 +61,12 @@ impl AppState {
         self.clear_selection();
         self.copy_mode = Some(CopyModeState {
             pane_id,
-            cursor_row: cursor.0.min(info.inner_rect.height.saturating_sub(1)),
-            cursor_col: cursor.1.min(info.inner_rect.width.saturating_sub(1)),
+            cursor_row: cursor.0.min(inner_rect.height.saturating_sub(1)),
+            cursor_col: cursor.1.min(inner_rect.width.saturating_sub(1)),
             entry_offset_from_bottom,
             selection: None,
             search: crate::app::state::CopyModeSearchState {
-                geometry: Some((info.inner_rect.width, info.inner_rect.height)),
+                geometry: Some((inner_rect.width, inner_rect.height)),
                 ..Default::default()
             },
         });
@@ -84,14 +80,14 @@ impl AppState {
         viewport_row: u16,
         viewport_col: u16,
     ) -> bool {
-        let Some(info) = self.pane_info_by_id(pane_id) else {
+        let Some(inner_rect) = self.pane_inner_rect_by_id(pane_id) else {
             return false;
         };
         let Some(metrics) = self.pane_scroll_metrics(terminal_runtimes, pane_id) else {
             return false;
         };
-        if viewport_row >= info.inner_rect.height
-            || viewport_col >= info.inner_rect.width
+        if viewport_row >= inner_rect.height
+            || viewport_col >= inner_rect.width
             || usize::from(viewport_row) >= metrics.viewport_rows
         {
             return false;
@@ -378,17 +374,17 @@ impl AppState {
             return;
         };
         let pane_id = copy_mode.pane_id;
-        let Some(info) = self.pane_info_by_id(pane_id).cloned() else {
+        let Some(inner_rect) = self.pane_inner_rect_by_id(pane_id) else {
             return;
         };
         let Some(metrics) = self.pane_scroll_metrics(terminal_runtimes, pane_id) else {
             return;
         };
         let current_top = viewport_top_row(metrics);
-        let max_cursor_row = info
-            .inner_rect
-            .height
-            .saturating_sub(if reserve_overlay_row { 2 } else { 1 });
+        let max_cursor_row =
+            inner_rect
+                .height
+                .saturating_sub(if reserve_overlay_row { 2 } else { 1 });
         let desired_top = if target.row < current_top {
             target.row
         } else if target.row > current_top.saturating_add(u32::from(max_cursor_row)) {
@@ -408,9 +404,9 @@ impl AppState {
             copy_mode.cursor_row = target
                 .row
                 .saturating_sub(updated_top)
-                .min(u32::from(info.inner_rect.height.saturating_sub(1)))
+                .min(u32::from(inner_rect.height.saturating_sub(1)))
                 as u16;
-            copy_mode.cursor_col = target.col.min(info.inner_rect.width.saturating_sub(1));
+            copy_mode.cursor_col = target.col.min(inner_rect.width.saturating_sub(1));
         }
         self.sync_copy_mode_selection(terminal_runtimes);
     }
@@ -444,12 +440,10 @@ impl AppState {
         let Some(copy_mode) = self.copy_mode.as_ref() else {
             return;
         };
-        let Some(info) = self.pane_info_by_id(copy_mode.pane_id).cloned() else {
+        let Some(inner_rect) = self.pane_inner_rect_by_id(copy_mode.pane_id) else {
             return;
         };
-        if copy_mode.cursor_row >= info.inner_rect.height
-            || copy_mode.cursor_col >= info.inner_rect.width
-        {
+        if copy_mode.cursor_row >= inner_rect.height || copy_mode.cursor_col >= inner_rect.width {
             return;
         }
 
@@ -471,10 +465,10 @@ impl AppState {
         };
         let pane_id = copy_mode.pane_id;
         let cursor_row = copy_mode.cursor_row;
-        let Some(info) = self.pane_info_by_id(pane_id) else {
+        let Some(inner_rect) = self.pane_inner_rect_by_id(pane_id) else {
             return;
         };
-        let end_col = info.inner_rect.width.saturating_sub(1);
+        let end_col = inner_rect.width.saturating_sub(1);
         let metrics = self.pane_scroll_metrics(terminal_runtimes, pane_id);
         let anchor_row = Selection::absolute_row_for_viewport(cursor_row, metrics);
         self.selection = Some(Selection::line_range(
@@ -497,7 +491,7 @@ impl AppState {
         let pane_id = copy_mode.pane_id;
         let mut cursor_row = copy_mode.cursor_row;
         let mut cursor_col = copy_mode.cursor_col;
-        let Some(info) = self.pane_info_by_id(pane_id).cloned() else {
+        let Some(inner_rect) = self.pane_inner_rect_by_id(pane_id) else {
             self.exit_copy_mode(terminal_runtimes, false);
             return;
         };
@@ -507,7 +501,7 @@ impl AppState {
         } else if col_delta > 0 {
             cursor_col = cursor_col
                 .saturating_add(col_delta as u16)
-                .min(info.inner_rect.width.saturating_sub(1));
+                .min(inner_rect.width.saturating_sub(1));
         }
 
         if row_delta < 0 {
@@ -520,7 +514,7 @@ impl AppState {
             }
         } else if row_delta > 0 {
             let delta = row_delta as u16;
-            let bottom = info.inner_rect.height.saturating_sub(1);
+            let bottom = inner_rect.height.saturating_sub(1);
             if cursor_row.saturating_add(delta) <= bottom {
                 cursor_row += delta;
             } else {
@@ -547,11 +541,11 @@ impl AppState {
         };
         let pane_id = copy_mode.pane_id;
         let mut cursor_row = copy_mode.cursor_row;
-        let Some(info) = self.pane_info_by_id(pane_id).cloned() else {
+        let Some(inner_rect) = self.pane_inner_rect_by_id(pane_id) else {
             self.exit_copy_mode(terminal_runtimes, false);
             return;
         };
-        let lines = copy_mode_page_lines(info.inner_rect.height, half_page);
+        let lines = copy_mode_page_lines(inner_rect.height, half_page);
         if let Some(metrics) = self.pane_scroll_metrics(terminal_runtimes, pane_id) {
             if direction < 0 {
                 let next_offset = metrics.offset_from_bottom.saturating_add(lines);
@@ -575,7 +569,7 @@ impl AppState {
                 self.set_pane_scroll_offset(terminal_runtimes, pane_id, 0);
                 cursor_row = cursor_row
                     .saturating_add(cursor_lines.min(u16::MAX as usize) as u16)
-                    .min(info.inner_rect.height.saturating_sub(1));
+                    .min(inner_rect.height.saturating_sub(1));
             } else {
                 self.set_pane_scroll_offset(
                     terminal_runtimes,
@@ -614,11 +608,11 @@ impl AppState {
             return;
         };
         let pane_id = copy_mode.pane_id;
-        let Some(info) = self.pane_info_by_id(pane_id) else {
+        let Some(inner_rect) = self.pane_inner_rect_by_id(pane_id) else {
             self.exit_copy_mode(terminal_runtimes, false);
             return;
         };
-        let cursor_row = info.inner_rect.height.saturating_sub(1);
+        let cursor_row = inner_rect.height.saturating_sub(1);
         self.set_pane_scroll_offset(terminal_runtimes, pane_id, 0);
         if let Some(copy_mode) = self.copy_mode.as_mut() {
             copy_mode.cursor_row = cursor_row;
@@ -632,7 +626,7 @@ impl AppState {
         };
         let pane_id = copy_mode.pane_id;
         let cursor_row = copy_mode.cursor_row;
-        let Some(info) = self.pane_info_by_id(pane_id) else {
+        let Some(inner_rect) = self.pane_inner_rect_by_id(pane_id) else {
             self.exit_copy_mode(terminal_runtimes, false);
             return;
         };
@@ -642,7 +636,7 @@ impl AppState {
             };
             last_character_col(&text)
                 .unwrap_or(0)
-                .min(info.inner_rect.width.saturating_sub(1))
+                .min(inner_rect.width.saturating_sub(1))
         } else {
             0
         };
@@ -705,8 +699,8 @@ impl AppState {
         };
         let pane_id = copy_mode.pane_id;
         let Some(pane_height) = self
-            .pane_info_by_id(pane_id)
-            .map(|info| info.inner_rect.height)
+            .pane_inner_rect_by_id(pane_id)
+            .map(|inner_rect| inner_rect.height)
         else {
             self.exit_copy_mode(terminal_runtimes, false);
             return;
@@ -773,8 +767,8 @@ impl AppState {
     ) -> Option<String> {
         let copy_mode = self.copy_mode.as_ref()?;
         let ws_idx = self.active?;
-        let info = self.pane_info_by_id(copy_mode.pane_id)?;
-        if viewport_row >= info.inner_rect.height || info.inner_rect.width == 0 {
+        let inner_rect = self.pane_inner_rect_by_id(copy_mode.pane_id)?;
+        if viewport_row >= inner_rect.height || inner_rect.width == 0 {
             return None;
         }
         let metrics = self.pane_scroll_metrics(terminal_runtimes, copy_mode.pane_id);
@@ -782,7 +776,7 @@ impl AppState {
             copy_mode.pane_id,
             viewport_row,
             0,
-            info.inner_rect.width.saturating_sub(1),
+            inner_rect.width.saturating_sub(1),
             metrics,
         );
         self.runtime_for_pane_in_workspace(terminal_runtimes, ws_idx, copy_mode.pane_id)?
@@ -793,8 +787,8 @@ impl AppState {
         let Some(copy_mode) = self.copy_mode.as_ref() else {
             return false;
         };
-        self.current_pane_focus_target()
-            .is_some_and(|target| target.pane_id == copy_mode.pane_id)
+        self.effective_focused_pane_id()
+            .is_some_and(|pane_id| pane_id == copy_mode.pane_id)
     }
 
     pub(crate) fn sync_copy_mode_with_focus(&mut self) {
@@ -825,11 +819,8 @@ impl AppState {
 
     pub(crate) fn sync_copy_mode_search_geometry(&mut self) {
         let geometry = self.copy_mode.as_ref().and_then(|copy_mode| {
-            self.view
-                .pane_infos
-                .iter()
-                .find(|info| info.id == copy_mode.pane_id)
-                .map(|info| (info.inner_rect.width, info.inner_rect.height))
+            self.pane_inner_rect_by_id(copy_mode.pane_id)
+                .map(|inner_rect| (inner_rect.width, inner_rect.height))
         });
         let Some(copy_mode) = self.copy_mode.as_mut() else {
             return;
@@ -884,13 +875,13 @@ impl AppState {
         let Some(selection) = copy_mode.selection else {
             return;
         };
-        let Some(info) = self.pane_info_by_id(copy_mode.pane_id).cloned() else {
+        let Some(inner_rect) = self.pane_inner_rect_by_id(copy_mode.pane_id) else {
             return;
         };
         match selection {
             CopyModeSelection::Character => {
-                let screen_col = info.inner_rect.x.saturating_add(copy_mode.cursor_col);
-                let screen_row = info.inner_rect.y.saturating_add(copy_mode.cursor_row);
+                let screen_col = inner_rect.x.saturating_add(copy_mode.cursor_col);
+                let screen_row = inner_rect.y.saturating_add(copy_mode.cursor_row);
                 self.update_selection_cursor(
                     terminal_runtimes,
                     copy_mode.pane_id,
@@ -906,7 +897,7 @@ impl AppState {
                     copy_mode.pane_id,
                     anchor_row,
                     cursor_row,
-                    info.inner_rect.width.saturating_sub(1),
+                    inner_rect.width.saturating_sub(1),
                 ));
             }
         }

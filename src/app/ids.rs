@@ -37,6 +37,26 @@ impl App {
         ))
     }
 
+    /// Ephemeral API identity for the visible retained scratch. It intentionally does not enter
+    /// the workspace's persisted pane-number map, but pane read/layout tools can address it while
+    /// it is visible.
+    pub(super) fn public_visible_retained_scratch_id(&self) -> Option<String> {
+        let ws_idx = self.state.active?;
+        let workspace = self.state.workspaces.get(ws_idx)?;
+        let popup = self.state.visible_retained_scratch()?;
+        Some(format!("{}:scratch-{}", workspace.id, popup.pane_id.raw()))
+    }
+
+    pub(super) fn parse_visible_retained_scratch_id(
+        &self,
+        id: &str,
+    ) -> Option<(usize, crate::layout::PaneId)> {
+        let ws_idx = self.state.active?;
+        let popup = self.state.visible_retained_scratch()?;
+        (self.public_visible_retained_scratch_id()?.as_str() == id)
+            .then_some((ws_idx, popup.pane_id))
+    }
+
     pub(super) fn pane_launch_env(
         &self,
         ws_idx: usize,
