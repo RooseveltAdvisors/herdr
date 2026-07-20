@@ -1168,6 +1168,13 @@ impl AppState {
             return false;
         };
 
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.pane_id == popup.pane_id)
+        {
+            self.clear_selection();
+        }
         self.clear_copy_mode_for_removed_panes(std::iter::once(popup.pane_id));
 
         if restore_focus {

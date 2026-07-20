@@ -338,6 +338,9 @@ impl App {
                     || self.state.retained_scratch_is_obscured_by_plugin_pane()))
             {
                 self.handle_popup_mouse(mouse);
+                self.forward_requested_clipboard_write();
+                self.sync_selection_autoscroll_deadline();
+                self.drain_pending_session_surface_layout_update();
                 return;
             }
         }
@@ -453,16 +456,17 @@ impl App {
         }
 
         self.dispatch_pending_clipboard_write();
+        self.sync_selection_autoscroll_deadline();
+        self.drain_pending_session_surface_layout_update();
+    }
 
-        // Sync autoscroll deadline with state (mouse handler may have
-        // set or cleared selection_autoscroll during handle_mouse).
+    fn sync_selection_autoscroll_deadline(&mut self) {
         if self.state.selection_autoscroll.is_none() {
             self.selection_autoscroll_deadline = None;
         } else if self.selection_autoscroll_deadline.is_none() {
             self.selection_autoscroll_deadline =
                 Some(std::time::Instant::now() + super::SELECTION_AUTOSCROLL_INTERVAL);
         }
-        self.drain_pending_session_surface_layout_update();
     }
 
     fn retained_scratch_ui_mode_consumes_mouse(&self, mouse: MouseEvent) -> bool {
@@ -491,51 +495,122 @@ impl App {
     }
 
     fn handle_popup_mouse(&mut self, mouse: MouseEvent) {
+        let Some(popup_pane_id) = self.state.popup_pane.as_ref().map(|popup| popup.pane_id) else {
+            return;
+        };
         let Some((_outer, inner)) =
             crate::ui::popup_pane_rects(&self.state, self.state.view.terminal_area)
         else {
             return;
         };
-        if mouse.column < inner.x
-            || mouse.column >= inner.x.saturating_add(inner.width)
-            || mouse.row < inner.y
-            || mouse.row >= inner.y.saturating_add(inner.height)
-        {
+        let selection_targets_popup = self
+            .state
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.pane_id == popup_pane_id);
+        let inside = mouse.column >= inner.x
+            && mouse.column < inner.x.saturating_add(inner.width)
+            && mouse.row >= inner.y
+            && mouse.row < inner.y.saturating_add(inner.height);
+
+        // A popup is a modal surface. Continue an active selection at its clamped edge,
+        // but never let input outside the popup reach the covered tiled pane.
+        if !inside {
+            if selection_targets_popup {
+                match mouse.kind {
+                    MouseEventKind::Drag(MouseButton::Left) => self.state.update_selection_drag(
+                        &self.terminal_runtimes,
+                        mouse.column,
+                        mouse.row,
+                    ),
+                    MouseEventKind::Up(MouseButton::Left) => {
+                        self.finish_popup_selection(popup_pane_id)
+                    }
+                    _ => {}
+                }
+            }
             return;
         }
-        let Some(rt) = self.popup_runtime() else {
+
+        if self.popup_runtime().is_none() {
             self.close_popup_pane();
             return;
-        };
+        }
         let column = mouse.column.saturating_sub(inner.x);
         let row = mouse.row.saturating_sub(inner.y);
         let bytes = match mouse.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if selection_targets_popup
+                    && self
+                        .state
+                        .scroll_selection_with_wheel(&self.terminal_runtimes, mouse) =>
+            {
+                return;
+            }
             MouseEventKind::ScrollUp
             | MouseEventKind::ScrollDown
             | MouseEventKind::ScrollLeft
-            | MouseEventKind::ScrollRight => match rt.wheel_routing() {
-                Some(crate::pane::WheelRouting::MouseReport) => {
-                    rt.encode_mouse_wheel(mouse.kind, column, row, mouse.modifiers)
-                }
-                Some(crate::pane::WheelRouting::AlternateScroll) => {
-                    rt.encode_alternate_scroll(mouse.kind)
-                }
-                Some(crate::pane::WheelRouting::HostScroll) | None => {
-                    let lines_per_notch = self.state.mouse_scroll_lines;
-                    match mouse.kind {
-                        MouseEventKind::ScrollUp => rt.scroll_up(lines_per_notch),
-                        MouseEventKind::ScrollDown => rt.scroll_down(lines_per_notch),
-                        _ => {}
+            | MouseEventKind::ScrollRight => {
+                let routing = self
+                    .popup_runtime()
+                    .and_then(crate::terminal::TerminalRuntime::wheel_routing);
+                match routing {
+                    Some(crate::pane::WheelRouting::MouseReport) => {
+                        self.popup_runtime().and_then(|rt| {
+                            rt.encode_mouse_wheel(mouse.kind, column, row, mouse.modifiers)
+                        })
                     }
+                    Some(crate::pane::WheelRouting::AlternateScroll) => self
+                        .popup_runtime()
+                        .and_then(|rt| rt.encode_alternate_scroll(mouse.kind)),
+                    Some(crate::pane::WheelRouting::HostScroll) | None => {
+                        let lines_per_notch = self.state.mouse_scroll_lines;
+                        if let Some(rt) = self.popup_runtime() {
+                            match mouse.kind {
+                                MouseEventKind::ScrollUp => rt.scroll_up(lines_per_notch),
+                                MouseEventKind::ScrollDown => rt.scroll_down(lines_per_notch),
+                                _ => {}
+                            }
+                        }
+                        return;
+                    }
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.state.selection = None;
+                self.state.selection_autoscroll = None;
+                let encoded = self.popup_runtime().and_then(|rt| {
+                    rt.encode_mouse_button(mouse.kind, column, row, mouse.modifiers)
+                });
+                if encoded.is_none() {
+                    let metrics = self
+                        .popup_runtime()
+                        .and_then(crate::terminal::TerminalRuntime::scroll_metrics);
+                    self.state.selection = Some(crate::selection::Selection::anchor(
+                        popup_pane_id,
+                        row,
+                        column,
+                        metrics,
+                    ));
                     return;
                 }
-            },
-            MouseEventKind::Down(_) | MouseEventKind::Up(_) | MouseEventKind::Drag(_) => {
-                rt.encode_mouse_button(mouse.kind, column, row, mouse.modifiers)
+                encoded
             }
-            MouseEventKind::Moved => {
-                rt.encode_mouse_motion(mouse.kind, column, row, mouse.modifiers)
+            MouseEventKind::Drag(MouseButton::Left) if selection_targets_popup => {
+                self.state
+                    .update_selection_drag(&self.terminal_runtimes, mouse.column, mouse.row);
+                return;
             }
+            MouseEventKind::Up(MouseButton::Left) if selection_targets_popup => {
+                self.finish_popup_selection(popup_pane_id);
+                return;
+            }
+            MouseEventKind::Down(_) | MouseEventKind::Up(_) | MouseEventKind::Drag(_) => self
+                .popup_runtime()
+                .and_then(|rt| rt.encode_mouse_button(mouse.kind, column, row, mouse.modifiers)),
+            MouseEventKind::Moved => self
+                .popup_runtime()
+                .and_then(|rt| rt.encode_mouse_motion(mouse.kind, column, row, mouse.modifiers)),
         };
         let Some(bytes) = bytes else {
             return;
@@ -571,6 +646,29 @@ impl App {
 
         // Focus through the runtime API before an application can consume its press.
         self.focus_pane_internal_via_api(ws_idx, pane_id);
+    }
+
+    fn finish_popup_selection(&mut self, popup_pane_id: crate::layout::PaneId) {
+        let Some(selection) = self
+            .state
+            .selection
+            .as_ref()
+            .filter(|selection| selection.pane_id == popup_pane_id)
+        else {
+            return;
+        };
+        let was_click = selection.was_just_click();
+        let was_finalized = selection.is_finalized();
+        self.state.selection_autoscroll = None;
+        if was_click {
+            self.state.selection = None;
+        } else if was_finalized {
+            // A completed selection remains unchanged until a new gesture.
+        } else if self.state.copy_on_select {
+            self.state.copy_selection(&self.terminal_runtimes);
+        } else if let Some(selection) = self.state.selection.as_mut() {
+            selection.finish();
+        }
     }
 
     fn handle_modified_url_click(

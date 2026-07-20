@@ -31,6 +31,14 @@ impl App {
             return false;
         };
         let was_retained_scratch = popup.retained_key.is_some();
+        if self
+            .state
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.pane_id == popup.pane_id)
+        {
+            self.state.clear_selection();
+        }
         self.state
             .clear_copy_mode_for_removed_panes(std::iter::once(popup.pane_id));
         self.state

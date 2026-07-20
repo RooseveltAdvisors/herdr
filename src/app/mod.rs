@@ -1876,7 +1876,9 @@ mod tests {
     use crate::detect::{Agent, AgentState};
     use crate::terminal::TerminalRuntime;
     use crate::workspace::Workspace;
-    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+    use crossterm::event::{
+        KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
     use std::cell::Cell;
     use std::rc::Rc;
     use std::sync::Mutex;
@@ -1909,6 +1911,88 @@ mod tests {
             api_rx,
             crate::api::EventHub::default(),
         )
+    }
+
+    fn app_with_popup_screen(
+        bytes: &[u8],
+        retained: bool,
+    ) -> (
+        App,
+        crate::layout::PaneId,
+        crate::layout::PaneId,
+        ratatui::layout::Rect,
+        tokio::sync::mpsc::Receiver<bytes::Bytes>,
+        tokio::sync::mpsc::Receiver<bytes::Bytes>,
+    ) {
+        let mut app = test_app();
+        let mut workspace = Workspace::test_new("popup-selection");
+        let tiled_pane_id = workspace.focused_pane_id().expect("tiled pane");
+        let (tiled_runtime, tiled_rx) = TerminalRuntime::test_with_channel_and_scrollback_bytes(
+            80,
+            24,
+            0,
+            b"\x1b[?1002h\x1b[?1006hcovered-tiled-pane",
+            8,
+        );
+        workspace.tabs[0]
+            .runtimes
+            .insert(tiled_pane_id, tiled_runtime);
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+        app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        app.state.view.pane_infos = vec![crate::layout::PaneInfo {
+            id: tiled_pane_id,
+            rect: app.state.view.terminal_area,
+            inner_rect: app.state.view.terminal_area,
+            scrollbar_rect: None,
+            borders: ratatui::widgets::Borders::NONE,
+            is_focused: true,
+        }];
+
+        let expected_inner =
+            crate::popup_size::resolve_popup_geometry(None, None, app.state.view.terminal_area)
+                .expect("popup geometry")
+                .inner;
+        let (popup_runtime, popup_rx) = TerminalRuntime::test_with_channel_and_scrollback_bytes(
+            expected_inner.width,
+            expected_inner.height,
+            4096,
+            bytes,
+            8,
+        );
+        let (popup_pane_id, _terminal_id) = app.install_test_popup_runtime(popup_runtime);
+        if retained {
+            app.mark_test_popup_retained(
+                state::RetainedScratchKey {
+                    workspace_id: app.state.workspaces[0].id.clone(),
+                    plugin_id: "test.floax".into(),
+                    action_id: "toggle".into(),
+                },
+                Some(tiled_pane_id),
+            );
+        }
+        let (_, inner) = crate::ui::popup_pane_rects(&app.state, app.state.view.terminal_area)
+            .expect("visible popup geometry");
+        assert_eq!(inner, expected_inner);
+        (app, tiled_pane_id, popup_pane_id, inner, tiled_rx, popup_rx)
+    }
+
+    fn mouse_event(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    fn clipboard_request_bytes(app: &mut App) -> Vec<u8> {
+        match app.event_rx.try_recv().expect("clipboard request") {
+            crate::events::AppEvent::ClipboardWrite { content } => content,
+            other => panic!("expected clipboard request, got {other:?}"),
+        }
     }
 
     fn unique_temp_path(name: &str) -> std::path::PathBuf {
@@ -6048,6 +6132,108 @@ last_pane = "prefix+tab"
         assert!(tiled_rx.try_recv().is_err());
         assert!(app.state.popup_pane.is_none());
         assert_eq!(app.state.mode, Mode::Settings);
+    }
+
+    #[tokio::test]
+    #[tokio::test]
+    async fn ordinary_popup_mouse_drag_selects_without_hitting_covered_pane() {
+        let (mut app, _tiled_pane_id, popup_pane_id, inner, mut tiled_rx, mut popup_rx) =
+            app_with_popup_screen(b"general popup copy", false);
+
+        for event in [
+            mouse_event(MouseEventKind::Down(MouseButton::Left), inner.x, inner.y),
+            mouse_event(
+                MouseEventKind::Drag(MouseButton::Left),
+                inner.x + 6,
+                inner.y,
+            ),
+            mouse_event(MouseEventKind::Up(MouseButton::Left), inner.x + 6, inner.y),
+        ] {
+            assert!(
+                app.handle_raw_input_event(crate::raw_input::RawInputEvent::Mouse(event))
+                    .await
+            );
+        }
+
+        assert_eq!(clipboard_request_bytes(&mut app), b"general");
+        assert_eq!(
+            app.state.popup_pane.as_ref().map(|popup| popup.pane_id),
+            Some(popup_pane_id)
+        );
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn popup_selection_drag_outside_popup_never_hits_covered_tiled_pane() {
+        let (mut app, _tiled_pane_id, _popup_pane_id, inner, mut tiled_rx, mut popup_rx) =
+            app_with_popup_screen(b"drag boundary", true);
+        let covered_column = inner.x.saturating_sub(2);
+        let covered_row = inner.y.saturating_sub(2);
+
+        for event in [
+            mouse_event(
+                MouseEventKind::Down(MouseButton::Left),
+                inner.x + 1,
+                inner.y,
+            ),
+            mouse_event(
+                MouseEventKind::Drag(MouseButton::Left),
+                covered_column,
+                covered_row,
+            ),
+            mouse_event(
+                MouseEventKind::Up(MouseButton::Left),
+                covered_column,
+                covered_row,
+            ),
+        ] {
+            app.route_client_events(vec![crate::raw_input::RawInputEvent::Mouse(event)], true);
+        }
+
+        assert_eq!(clipboard_request_bytes(&mut app), b"dr");
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn retained_scratch_keyboard_copy_mode_yanks_exact_clipboard_request_bytes() {
+        let (mut app, _tiled_pane_id, popup_pane_id, _inner, mut tiled_rx, mut popup_rx) =
+            app_with_popup_screen(b"floax keyboard copy", true);
+
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state
+                .copy_mode
+                .as_ref()
+                .map(|copy_mode| copy_mode.pane_id),
+            Some(popup_pane_id)
+        );
+        app.handle_copy_mode_key(crate::input::TerminalKey::new(
+            KeyCode::Home,
+            KeyModifiers::NONE,
+        ));
+        app.handle_copy_mode_key(crate::input::TerminalKey::new(
+            KeyCode::Char('v'),
+            KeyModifiers::NONE,
+        ));
+        for _ in 0..4 {
+            app.handle_copy_mode_key(crate::input::TerminalKey::new(
+                KeyCode::Right,
+                KeyModifiers::NONE,
+            ));
+        }
+        app.handle_copy_mode_key(crate::input::TerminalKey::new(
+            KeyCode::Char('y'),
+            KeyModifiers::NONE,
+        ));
+
+        assert_eq!(clipboard_request_bytes(&mut app), b"floax");
+        assert_eq!(app.state.mode, Mode::Terminal);
+        assert!(app.state.copy_mode.is_none());
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
     }
 
     #[tokio::test]

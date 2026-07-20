@@ -1745,16 +1745,21 @@ impl AppState {
         ws_idx: usize,
         pane_id: crate::layout::PaneId,
     ) -> Option<&'a crate::terminal::TerminalRuntime> {
-        if let Some(popup) = self.visible_retained_scratch().filter(|popup| {
-            popup.pane_id == pane_id
+        if let Some(popup) = self
+            .popup_pane
+            .as_ref()
+            .filter(|popup| popup.pane_id == pane_id)
+        {
+            let belongs_to_workspace = self.active == Some(ws_idx)
                 && self.workspaces.get(ws_idx).is_some_and(|workspace| {
                     popup
                         .retained_key
                         .as_ref()
-                        .is_some_and(|key| key.workspace_id == workspace.id)
-                })
-        }) {
-            return terminal_runtimes.get(&popup.terminal_id);
+                        .is_none_or(|key| key.workspace_id == workspace.id)
+                });
+            if belongs_to_workspace {
+                return terminal_runtimes.get(&popup.terminal_id);
+            }
         }
         #[cfg(test)]
         if let Some(runtime) = self.workspaces.get(ws_idx)?.test_runtimes.get(&pane_id) {
@@ -1825,7 +1830,8 @@ impl AppState {
 
     pub(crate) fn pane_inner_rect_by_id(&self, pane_id: PaneId) -> Option<Rect> {
         if self
-            .visible_retained_scratch()
+            .popup_pane
+            .as_ref()
             .is_some_and(|popup| popup.pane_id == pane_id)
         {
             return crate::ui::popup_pane_rects(self, self.view.terminal_area)

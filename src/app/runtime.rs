@@ -439,10 +439,7 @@ impl App {
         }
 
         // Rect-change detection: if inner_rect changed since drag, stop
-        let current_rect = self
-            .state
-            .pane_info_by_id(pane_id)
-            .map(|info| info.inner_rect);
+        let current_rect = self.state.pane_inner_rect_by_id(pane_id);
         if current_rect != Some(autoscroll.inner_rect) {
             self.stop_selection_autoscroll();
             return;

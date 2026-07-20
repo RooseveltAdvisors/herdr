@@ -435,22 +435,25 @@ pub(super) fn render_popup_pane(
         app.mode == Mode::Terminal && !pane_is_scrolled_back(rt),
     );
 
-    if app.mode == Mode::Copy
+    let info = PaneInfo {
+        id: popup.pane_id,
+        rect: outer,
+        inner_rect: inner,
+        scrollbar_rect: None,
+        borders: Borders::ALL,
+        is_focused: true,
+    };
+    let popup_copy_mode = app.mode == Mode::Copy
         && app
             .copy_mode
             .as_ref()
-            .is_some_and(|copy_mode| copy_mode.pane_id == popup.pane_id)
-    {
-        let info = PaneInfo {
-            id: popup.pane_id,
-            rect: outer,
-            inner_rect: inner,
-            scrollbar_rect: None,
-            borders: Borders::ALL,
-            is_focused: true,
-        };
-        let (copy_search_top, copy_search_bottom, copy_search_matches) =
-            validated_copy_mode_search_matches(app, &info, rt);
+            .is_some_and(|copy_mode| copy_mode.pane_id == popup.pane_id);
+    let (copy_search_top, copy_search_bottom, copy_search_matches) = if popup_copy_mode {
+        validated_copy_mode_search_matches(app, &info, rt)
+    } else {
+        (0, 0, Vec::new())
+    };
+    if popup_copy_mode {
         render_copy_mode_search_highlights(
             app,
             frame,
@@ -460,15 +463,17 @@ pub(super) fn render_popup_pane(
             &copy_search_matches,
             false,
         );
-        render_selection_highlight(
-            &app.selection,
-            frame,
-            popup.pane_id,
-            inner,
-            rt.scroll_metrics(),
-            &app.palette,
-            app.host_terminal_theme,
-        );
+    }
+    render_selection_highlight(
+        &app.selection,
+        frame,
+        popup.pane_id,
+        inner,
+        rt.scroll_metrics(),
+        &app.palette,
+        app.host_terminal_theme,
+    );
+    if popup_copy_mode {
         render_copy_mode_search_highlights(
             app,
             frame,
