@@ -196,7 +196,16 @@ impl App {
 
     pub(super) fn handle_pane_layout(&mut self, id: String, params: PaneLayoutParams) -> String {
         let targets_retained_scratch = params.pane_id.as_deref().map_or_else(
-            || self.state.visible_retained_scratch().is_some(),
+            || {
+                self.state.active.is_some_and(|ws_idx| {
+                    self.state.workspaces.get(ws_idx).is_some_and(|workspace| {
+                        self.projects_visible_retained_scratch_layout(
+                            ws_idx,
+                            workspace.active_tab_index(),
+                        )
+                    })
+                })
+            },
             |pane_id| self.parse_visible_retained_scratch_id(pane_id).is_some(),
         );
         if targets_retained_scratch {
@@ -1975,8 +1984,53 @@ impl App {
         })
     }
 
+    pub(super) fn projects_visible_retained_scratch_layout(
+        &self,
+        ws_idx: usize,
+        tab_idx: usize,
+    ) -> bool {
+        if self.state.retained_scratch_is_obscured_by_plugin_pane() {
+            return false;
+        }
+        let Some(active) = self.state.active else {
+            return false;
+        };
+        if active != ws_idx {
+            return false;
+        }
+        let Some(workspace) = self.state.workspaces.get(ws_idx) else {
+            return false;
+        };
+        workspace.active_tab_index() == tab_idx && self.state.visible_retained_scratch().is_some()
+    }
+
+    pub(super) fn session_surface_layout_snapshot(
+        &self,
+        ws_idx: usize,
+        tab_idx: usize,
+    ) -> Option<PaneLayoutSnapshot> {
+        if self.projects_visible_retained_scratch_layout(ws_idx, tab_idx) {
+            if let Some(layout) = self.visible_retained_scratch_layout_snapshot() {
+                return Some(layout);
+            }
+        }
+        self.pane_layout_snapshot(ws_idx, tab_idx)
+    }
+
+    pub(super) fn public_session_focused_pane_id(&self) -> Option<String> {
+        if self.state.visible_retained_scratch().is_some()
+            && !self.state.retained_scratch_is_obscured_by_plugin_pane()
+        {
+            return self.public_visible_retained_scratch_id();
+        }
+        self.state.active.and_then(|ws_idx| {
+            let workspace = self.state.workspaces.get(ws_idx)?;
+            self.public_pane_id(ws_idx, workspace.focused_pane_id()?)
+        })
+    }
+
     pub(crate) fn emit_layout_updated_event(&mut self, ws_idx: usize, tab_idx: usize) {
-        if let Some(layout) = self.pane_layout_snapshot(ws_idx, tab_idx) {
+        if let Some(layout) = self.session_surface_layout_snapshot(ws_idx, tab_idx) {
             self.emit_layout_updated_snapshot(layout);
         }
     }
@@ -2489,6 +2543,49 @@ mod tests {
         assert_eq!(app.state.mode, Mode::Copy);
         assert!(app.state.popup_pane.is_some());
         assert_eq!(app.state.workspaces[0].focused_pane_id(), tiled_focus);
+    }
+
+    #[tokio::test]
+    async fn session_snapshot_and_layout_events_project_visible_retained_scratch() {
+        let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let before = app.event_hub.current_sequence();
+
+        let response = app.handle_api_request(crate::api::schema::Request {
+            id: "snapshot".into(),
+            method: crate::api::schema::Method::SessionSnapshot(
+                crate::api::schema::EmptyParams::default(),
+            ),
+        });
+        let SuccessResponse {
+            result: ResponseResult::SessionSnapshot { snapshot },
+            ..
+        } = serde_json::from_str(&response).expect("session.snapshot response")
+        else {
+            panic!("expected session.snapshot response: {response}");
+        };
+        assert_eq!(snapshot.focused_pane_id.as_deref(), Some(public_popup_id.as_str()));
+        let active_layout = snapshot
+            .layouts
+            .iter()
+            .find(|layout| layout.focused_pane_id == public_popup_id)
+            .expect("session snapshot should project scratch layout");
+        assert_eq!(active_layout.panes.len(), 1);
+        assert!(active_layout.splits.is_empty());
+
+        app.emit_layout_updated_event(0, 0);
+        let envelopes = app.event_hub.events_after(before);
+        let envelope = envelopes
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find(|envelope| envelope.event == EventKind::LayoutUpdated)
+            .expect("layout.updated event");
+        let EventData::LayoutUpdated { layout } = &envelope.data else {
+            panic!("expected layout.updated payload");
+        };
+        assert_eq!(layout.focused_pane_id, public_popup_id);
+        assert_eq!(layout.panes.len(), 1);
+        assert!(layout.splits.is_empty());
     }
 
     #[tokio::test]

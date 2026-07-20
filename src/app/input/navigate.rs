@@ -957,6 +957,24 @@ impl App {
             .state
             .visible_retained_scratch()
             .is_some_and(|popup| popup.pane_id == pane_id);
+        let public_pane_id = if source_is_retained_scratch {
+            self.public_visible_retained_scratch_id()
+        } else {
+            self.public_pane_id(ws_idx, pane_id)
+        };
+        let restore_scratch = if source_is_retained_scratch {
+            self.state.popup_pane.as_ref().and_then(|popup| {
+                Some((
+                    popup.retained_key.clone()?,
+                    crate::app::popup::PopupGeometry {
+                        width: popup.width,
+                        height: popup.height,
+                    },
+                ))
+            })
+        } else {
+            None
+        };
         let scrollback = self
             .state
             .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
@@ -973,7 +991,7 @@ impl App {
             }
         };
         let (env, _) = self.custom_command_env();
-        if source_is_retained_scratch {
+        if restore_scratch.is_some() {
             // The editor itself takes over the screen after the source scrollback and cwd have
             // been captured. Copy mode and plugin readers do not take this path.
             self.hide_retained_scratch();
@@ -982,6 +1000,9 @@ impl App {
             Ok((_, new_pane)) => new_pane,
             Err(err) => {
                 let _ = fs::remove_file(&path);
+                if let Some((key, geometry)) = restore_scratch.as_ref() {
+                    let _ = self.show_retained_scratch(key, *geometry);
+                }
                 return Err(err);
             }
         };
@@ -992,7 +1013,7 @@ impl App {
             .remove_alias_shadowed_by_new_pane(new_pane.pane_id);
         self.state.terminals.insert(terminal_id, new_pane.terminal);
 
-        if let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) {
+        if let Some(public_pane_id) = public_pane_id {
             self.state.toast = Some(crate::app::state::ToastNotification {
                 kind: crate::app::state::ToastKind::Finished,
                 title: "opened scrollback".to_string(),

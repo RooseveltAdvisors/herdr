@@ -1284,6 +1284,19 @@ impl AppState {
             && col < area.x + area.width
     }
 
+    pub(super) fn on_retained_scratch_ui_chrome(&self, col: u16, row: u16) -> bool {
+        if self.on_tab_bar(col, row) {
+            return true;
+        }
+        let sidebar = self.view.sidebar_rect;
+        sidebar.width > 0
+            && sidebar.height > 0
+            && col >= sidebar.x
+            && col < sidebar.x.saturating_add(sidebar.width)
+            && row >= sidebar.y
+            && row < sidebar.y.saturating_add(sidebar.height)
+    }
+
     pub(super) fn on_tab_scroll_left_button(&self, col: u16, row: u16) -> bool {
         let area = self.view.tab_scroll_left_hit_area;
         area.width > 0

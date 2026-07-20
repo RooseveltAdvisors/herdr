@@ -6139,6 +6139,8 @@ last_pane = "prefix+tab"
         app.state.workspaces = vec![workspace];
         app.state.active = Some(0);
         app.state.selected = 0;
+        app.state.view.sidebar_rect = ratatui::layout::Rect::new(0, 0, 0, 0);
+        app.state.view.tab_bar_rect = ratatui::layout::Rect::new(0, 0, 0, 0);
         app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 80, 24);
         app.state.view.pane_infos = vec![crate::layout::PaneInfo {
             id: focused,
@@ -6160,27 +6162,36 @@ last_pane = "prefix+tab"
             Some(focused),
         );
         app.state.mode = Mode::Prefix;
-        let (_, inner) =
+        let (outer, inner) =
             crate::ui::popup_pane_rects(&app.state, app.state.view.terminal_area).unwrap();
 
-        app.route_client_events(
-            vec![crate::raw_input::RawInputEvent::Mouse(
-                crossterm::event::MouseEvent {
-                    kind: crossterm::event::MouseEventKind::Down(
-                        crossterm::event::MouseButton::Left,
-                    ),
-                    column: inner.x,
-                    row: inner.y,
-                    modifiers: crossterm::event::KeyModifiers::NONE,
-                },
-            )],
-            true,
-        );
+        for (column, row) in [
+            (inner.x, inner.y),
+            (outer.x.saturating_sub(1), outer.y),
+            (app.state.view.terminal_area.x, app.state.view.terminal_area.y),
+        ] {
+            app.route_client_events(
+                vec![crate::raw_input::RawInputEvent::Mouse(
+                    crossterm::event::MouseEvent {
+                        kind: crossterm::event::MouseEventKind::Down(
+                            crossterm::event::MouseButton::Left,
+                        ),
+                        column,
+                        row,
+                        modifiers: crossterm::event::KeyModifiers::NONE,
+                    },
+                )],
+                true,
+            );
 
-        assert_eq!(app.state.mode, Mode::Prefix);
-        assert!(app.state.selection.is_none());
-        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(focused));
-        assert!(app.state.popup_pane.is_some());
+            assert_eq!(app.state.mode, Mode::Prefix, "mode changed at {column},{row}");
+            assert!(
+                app.state.selection.is_none(),
+                "selection started at {column},{row}"
+            );
+            assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(focused));
+            assert!(app.state.popup_pane.is_some());
+        }
         assert!(popup_rx.try_recv().is_err());
         assert!(tiled_rx.try_recv().is_err());
     }

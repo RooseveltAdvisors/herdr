@@ -22,10 +22,7 @@ impl App {
             let ws = self.state.workspaces.get(ws_idx)?;
             self.public_tab_id(ws_idx, ws.active_tab)
         });
-        let focused_pane_id = self.state.active.and_then(|ws_idx| {
-            let ws = self.state.workspaces.get(ws_idx)?;
-            self.public_pane_id(ws_idx, ws.focused_pane_id()?)
-        });
+        let focused_pane_id = self.public_session_focused_pane_id();
 
         let mut workspaces = Vec::new();
         let mut tabs = Vec::new();
@@ -36,7 +33,7 @@ impl App {
                 if let Some(tab) = self.tab_info(ws_idx, tab_idx) {
                     tabs.push(tab);
                 }
-                if let Some(layout) = self.pane_layout_snapshot(ws_idx, tab_idx) {
+                if let Some(layout) = self.session_surface_layout_snapshot(ws_idx, tab_idx) {
                     layouts.push(layout);
                 }
             }

@@ -476,15 +476,8 @@ impl App {
         if !consume {
             return false;
         }
-        let Some((_outer, inner)) =
-            crate::ui::popup_pane_rects(&self.state, self.state.view.terminal_area)
-        else {
-            return false;
-        };
-        mouse.column >= inner.x
-            && mouse.column < inner.x.saturating_add(inner.width)
-            && mouse.row >= inner.y
-            && mouse.row < inner.y.saturating_add(inner.height)
+        // Prefix/Copy own the scratch surface; only sidebar/tab-bar chrome may fall through.
+        !self.state.on_retained_scratch_ui_chrome(mouse.column, mouse.row)
     }
 
     fn handle_popup_mouse(&mut self, mouse: MouseEvent) {
