@@ -1954,9 +1954,7 @@ fn invalid_agent(id: String) -> String {
 mod tests {
     use super::*;
     use crate::{
-        api::schema::{
-            ErrorResponse, ReadFormat, ReadSource, SplitDirection, SuccessResponse,
-        },
+        api::schema::{ErrorResponse, ReadFormat, ReadSource, SplitDirection, SuccessResponse},
         config::Config,
         detect::{Agent, AgentState},
         workspace::Workspace,

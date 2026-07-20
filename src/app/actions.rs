@@ -4994,9 +4994,7 @@ mod tests {
         assert_eq!(state.workspaces.len(), 1);
         assert!(!state.retained_scratches.contains_key(&key));
         assert!(!state.terminals.contains_key(&scratch_terminal));
-        assert!(state
-            .terminal_runtime_shutdowns
-            .contains(&scratch_terminal));
+        assert!(state.terminal_runtime_shutdowns.contains(&scratch_terminal));
         state.assert_invariants_for_test();
     }
 
@@ -5034,9 +5032,7 @@ mod tests {
         assert!(state.popup_pane.is_none());
         assert!(state.retained_scratches.is_empty());
         assert!(!state.terminals.contains_key(&scratch_terminal));
-        assert!(state
-            .terminal_runtime_shutdowns
-            .contains(&scratch_terminal));
+        assert!(state.terminal_runtime_shutdowns.contains(&scratch_terminal));
         state.assert_invariants_for_test();
     }
 

@@ -28,6 +28,9 @@
 
 ### Added
 - Added a permission-checked plugin API for workspace-local retained floating scratch shells with adaptive popup geometry, toggle-to-hide, and PTY state preservation.
+- Added `pane.copy_mode_jump` so visual picker plugins can enter copy mode at a revision-checked visible cell after a popup exits.
+- Added optional `keys.next_agent_in_workspace` to cycle agents inside the active workspace using the current Agent-panel order.
+- Added optional `ui.prefix_hint_keys` to pin selected prefix-mode bindings into the compact prefix hint bar.
 - Added a live-agent CLI facade with named `start`, atomic `prompt`, logical `send-keys`, and server-owned `wait` workflows. Agent startup targets an existing pane without changing topology, validates the requested interactive agent kind and strict agent name, and accepts native arguments after `--`.
 - Added transient declarative Agent view queries through `agent.view.set/clear`; filtered and sorted views now define sidebar, mobile, mouse, and agent-keybind navigation order.
 - Added one-shot plugin `[[startup]]` hooks for restoring plugin-owned state after server startup and live handoff.
