@@ -1944,15 +1944,11 @@ impl App {
         let ws_idx = self.state.active?;
         let workspace = self.state.workspaces.get(ws_idx)?;
         let tab_idx = workspace.active_tab_index();
-        let mut layout = self.pane_layout_snapshot(ws_idx, tab_idx)?;
         self.state.visible_retained_scratch()?;
         let pane_id = self.public_visible_retained_scratch_id()?;
-        let (_, inner_rect) =
-            crate::ui::popup_pane_rects(&self.state, self.state.view.terminal_area)?;
+        let area = self.state.view.terminal_area;
+        let (_, inner_rect) = crate::ui::popup_pane_rects(&self.state, area)?;
 
-        for pane in &mut layout.panes {
-            pane.focused = false;
-        }
         // Pane layout widths include the terminal's right edge. Leap and Extractor apply the
         // same one-column viewport adjustment to this synthetic pane as to tiled panes.
         let terminal_rect = ratatui::layout::Rect::new(
@@ -1961,14 +1957,19 @@ impl App {
             inner_rect.width.saturating_add(1),
             inner_rect.height,
         );
-        layout.panes.push(PaneLayoutPane {
-            pane_id: pane_id.clone(),
-            focused: true,
-            rect: terminal_rect.into(),
-        });
-        layout.focused_pane_id = pane_id;
-        layout.zoomed = false;
-        Some(layout)
+        Some(PaneLayoutSnapshot {
+            workspace_id: self.public_workspace_id(ws_idx),
+            tab_id: self.public_tab_id(ws_idx, tab_idx)?,
+            zoomed: false,
+            area: area.into(),
+            focused_pane_id: pane_id.clone(),
+            panes: vec![PaneLayoutPane {
+                pane_id,
+                focused: true,
+                rect: terminal_rect.into(),
+            }],
+            splits: vec![],
+        })
     }
 
     pub(crate) fn emit_layout_updated_event(&mut self, ws_idx: usize, tab_idx: usize) {
@@ -2461,6 +2462,8 @@ mod tests {
             panic!("expected pane.layout response: {response}");
         };
         assert_eq!(layout.focused_pane_id, public_popup_id);
+        assert_eq!(layout.panes.len(), 1);
+        assert!(layout.splits.is_empty());
         let popup_layout = layout
             .panes
             .iter()
@@ -2483,6 +2486,36 @@ mod tests {
         assert_eq!(app.state.mode, Mode::Copy);
         assert!(app.state.popup_pane.is_some());
         assert_eq!(app.state.workspaces[0].focused_pane_id(), tiled_focus);
+    }
+
+    #[tokio::test]
+    async fn api_copy_mode_jump_targets_requested_tiled_pane_under_visible_scratch() {
+        let (mut app, _public_popup_id, popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let tiled_pane_id = app.state.workspaces[0].focused_pane_id().expect("tiled focus");
+        let public_tiled_id = app
+            .public_pane_id(0, tiled_pane_id)
+            .expect("public tiled id");
+        let revision = app
+            .state
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, tiled_pane_id)
+            .expect("tiled runtime")
+            .content_revision();
+
+        let response = app.handle_api_request(copy_mode_jump_request(
+            public_tiled_id,
+            0,
+            1,
+            revision,
+            0,
+        ));
+        let _: SuccessResponse =
+            serde_json::from_str(&response).expect("copy-mode jump response");
+        let copy_mode = app.state.copy_mode.as_ref().expect("copy mode");
+        assert_eq!(copy_mode.pane_id, tiled_pane_id);
+        assert_ne!(copy_mode.pane_id, popup_pane_id);
+        assert_eq!((copy_mode.cursor_row, copy_mode.cursor_col), (0, 1));
+        assert_eq!(app.state.mode, Mode::Copy);
     }
 
     #[tokio::test]

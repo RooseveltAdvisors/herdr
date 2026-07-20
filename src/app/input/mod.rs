@@ -324,7 +324,10 @@ impl App {
                 && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix | Mode::Copy)
             {
                 self.hide_retained_scratch_for_chrome_mode();
-            } else if !self.state.retained_scratch_is_obscured_by_plugin_pane() {
+            } else if !(self.popup_is_retained_scratch()
+                && (self.state.mode != Mode::Terminal
+                    || self.state.retained_scratch_is_obscured_by_plugin_pane()))
+            {
                 self.handle_popup_mouse(mouse);
                 return;
             }

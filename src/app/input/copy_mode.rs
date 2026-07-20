@@ -29,11 +29,19 @@ impl App {
 impl AppState {
     pub(crate) fn enter_copy_mode(&mut self, terminal_runtimes: &TerminalRuntimeRegistry) {
         self.clear_pluck();
-        let _ = self.stash_visible_retained_scratch(true);
-        let Some(ws_idx) = self.active else {
+        let Some(pane_id) = self.effective_focused_pane_id() else {
             return;
         };
-        let Some(pane_id) = self.effective_focused_pane_id() else {
+        let _ = self.stash_visible_retained_scratch(true);
+        self.enter_copy_mode_for_pane(terminal_runtimes, pane_id);
+    }
+
+    pub(crate) fn enter_copy_mode_for_pane(
+        &mut self,
+        terminal_runtimes: &TerminalRuntimeRegistry,
+        pane_id: crate::layout::PaneId,
+    ) {
+        let Some(ws_idx) = self.active else {
             return;
         };
         let Some(inner_rect) = self.pane_inner_rect_by_id(pane_id) else {
@@ -97,7 +105,7 @@ impl AppState {
             col: viewport_col,
         };
 
-        self.enter_copy_mode(terminal_runtimes);
+        self.enter_copy_mode_for_pane(terminal_runtimes, pane_id);
         if self
             .copy_mode
             .as_ref()
