@@ -779,7 +779,9 @@ impl App {
     }
 
     fn pass_through_key_to_focused_pane(&mut self, key: TerminalKey) -> bool {
-        let rt = if self.popup_is_retained_scratch() {
+        let rt = if self.popup_is_retained_scratch()
+            && !self.state.retained_scratch_is_obscured_by_plugin_pane()
+        {
             self.popup_runtime()
         } else {
             let Some(ws_idx) = self.state.active else {

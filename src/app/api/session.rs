@@ -47,10 +47,25 @@ impl App {
             focused_pane_id,
             workspaces,
             tabs,
-            panes: self.collect_panes_for_workspace(None).unwrap_or_default(),
+            panes: self.session_surface_panes(),
             layouts,
             agents: self.collect_agent_infos(),
         }
+    }
+
+    fn session_surface_panes(&self) -> Vec<crate::api::schema::PaneInfo> {
+        let mut panes = self.collect_panes_for_workspace(None).unwrap_or_default();
+        if self.state.visible_retained_scratch().is_some()
+            && !self.state.retained_scratch_is_obscured_by_plugin_pane()
+        {
+            if let Some(scratch) = self.visible_retained_scratch_pane_info() {
+                for pane in &mut panes {
+                    pane.focused = false;
+                }
+                panes.push(scratch);
+            }
+        }
+        panes
     }
 }
 

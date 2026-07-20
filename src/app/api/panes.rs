@@ -2565,6 +2565,17 @@ mod tests {
             panic!("expected session.snapshot response: {response}");
         };
         assert_eq!(snapshot.focused_pane_id.as_deref(), Some(public_popup_id.as_str()));
+        let scratch_pane = snapshot
+            .panes
+            .iter()
+            .find(|pane| pane.pane_id == public_popup_id)
+            .expect("session snapshot panes should include visible scratch");
+        assert!(scratch_pane.focused);
+        assert_eq!(
+            snapshot.panes.iter().filter(|pane| pane.focused).count(),
+            1,
+            "only the scratch should be focused while it is the session surface"
+        );
         let active_layout = snapshot
             .layouts
             .iter()
@@ -2586,6 +2597,53 @@ mod tests {
         assert_eq!(layout.focused_pane_id, public_popup_id);
         assert_eq!(layout.panes.len(), 1);
         assert!(layout.splits.is_empty());
+    }
+
+    #[tokio::test]
+    async fn retained_scratch_visibility_transitions_emit_layout_updated() {
+        let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let key = app
+            .state
+            .popup_pane
+            .as_ref()
+            .and_then(|popup| popup.retained_key.clone())
+            .expect("retained key");
+        let geometry = crate::app::popup::PopupGeometry {
+            width: Some(crate::popup_size::PopupSize::Percent(80)),
+            height: Some(crate::popup_size::PopupSize::Percent(80)),
+        };
+
+        let before_hide = app.event_hub.current_sequence();
+        assert!(app.hide_retained_scratch());
+        let hide_envelopes = app.event_hub.events_after(before_hide);
+        let hide_layout = hide_envelopes
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find_map(|envelope| match &envelope.data {
+                EventData::LayoutUpdated { layout } => Some(layout),
+                _ => None,
+            })
+            .expect("hide should emit layout.updated");
+        assert_ne!(hide_layout.focused_pane_id, public_popup_id);
+        assert!(hide_layout
+            .panes
+            .iter()
+            .all(|pane| pane.pane_id != public_popup_id));
+
+        let before_show = app.event_hub.current_sequence();
+        assert!(app.show_retained_scratch(&key, geometry));
+        let show_envelopes = app.event_hub.events_after(before_show);
+        let show_layout = show_envelopes
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find_map(|envelope| match &envelope.data {
+                EventData::LayoutUpdated { layout } => Some(layout),
+                _ => None,
+            })
+            .expect("show should emit layout.updated");
+        assert_eq!(show_layout.focused_pane_id, public_popup_id);
+        assert_eq!(show_layout.panes.len(), 1);
     }
 
     #[tokio::test]

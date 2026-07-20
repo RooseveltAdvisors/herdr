@@ -59,6 +59,7 @@ impl App {
         } else {
             self.state.mode = Mode::Navigate;
         }
+        self.emit_active_session_surface_layout_updated();
         self.render_dirty
             .store(true, std::sync::atomic::Ordering::Release);
         self.render_notify.notify_one();
@@ -79,6 +80,7 @@ impl App {
             return false;
         }
         self.state.mode = mode;
+        self.emit_active_session_surface_layout_updated();
         self.render_dirty
             .store(true, std::sync::atomic::Ordering::Release);
         self.render_notify.notify_one();
@@ -122,6 +124,7 @@ impl App {
             return_focus,
         });
         self.state.mode = Mode::Terminal;
+        self.emit_active_session_surface_layout_updated();
         self.render_dirty
             .store(true, std::sync::atomic::Ordering::Release);
         self.render_notify.notify_one();
@@ -334,6 +337,7 @@ impl App {
         self.terminal_runtimes.insert(terminal_id.clone(), runtime);
         self.state.terminals.insert(terminal_id.clone(), terminal);
         let return_focus = retained_key.as_ref().map(|_| focused_pane);
+        let is_retained_scratch = retained_key.is_some();
         self.state.popup_pane = Some(crate::app::state::PopupPaneState {
             pane_id,
             terminal_id,
@@ -343,7 +347,25 @@ impl App {
             return_focus,
         });
         self.state.mode = Mode::Terminal;
+        if is_retained_scratch {
+            self.emit_active_session_surface_layout_updated();
+        }
         Ok(())
+    }
+
+    fn emit_active_session_surface_layout_updated(&mut self) {
+        let Some(ws_idx) = self.state.active else {
+            return;
+        };
+        let Some(tab_idx) = self
+            .state
+            .workspaces
+            .get(ws_idx)
+            .map(|workspace| workspace.active_tab_index())
+        else {
+            return;
+        };
+        self.emit_layout_updated_event(ws_idx, tab_idx);
     }
 }
 
