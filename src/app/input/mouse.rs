@@ -1058,6 +1058,7 @@ impl AppState {
                         y: mouse.row,
                         list: MenuListState::new(0),
                     });
+                    let _ = self.stash_visible_retained_scratch(true);
                     self.mode = Mode::ContextMenu;
                 }
             }
@@ -1074,6 +1075,7 @@ impl AppState {
                         y: mouse.row,
                         list: MenuListState::new(0),
                     });
+                    let _ = self.stash_visible_retained_scratch(true);
                     self.mode = Mode::ContextMenu;
                 }
             }
@@ -1110,6 +1112,7 @@ impl AppState {
                         y: mouse.row,
                         list: MenuListState::new(0),
                     });
+                    let _ = self.stash_visible_retained_scratch(true);
                     self.mode = Mode::ContextMenu;
                 }
             }

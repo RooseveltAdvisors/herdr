@@ -29,6 +29,7 @@ impl App {
 impl AppState {
     pub(crate) fn enter_copy_mode(&mut self, terminal_runtimes: &TerminalRuntimeRegistry) {
         self.clear_pluck();
+        let _ = self.stash_visible_retained_scratch(true);
         let Some(ws_idx) = self.active else {
             return;
         };

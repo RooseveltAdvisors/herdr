@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::app::state::{RetainedScratchKey, RetainedScratchState};
+use crate::app::state::RetainedScratchKey;
 use crate::app::{App, Mode};
 use crate::layout::PaneId;
 use crate::pane::PaneLaunchEnv;
@@ -49,38 +49,34 @@ impl App {
     }
 
     pub(crate) fn hide_retained_scratch(&mut self) -> bool {
-        let Some(popup) = self.state.popup_pane.take() else {
+        if !self.state.stash_visible_retained_scratch(true) {
             return false;
-        };
-        let Some(key) = popup.retained_key.clone() else {
-            self.state.popup_pane = Some(popup);
-            return false;
-        };
-
-        if let Some(ws_idx) = self
-            .state
-            .workspaces
-            .iter()
-            .position(|workspace| workspace.id == key.workspace_id)
-        {
-            if let Some(return_focus) = popup.return_focus {
-                self.state.focus_pane_in_workspace(ws_idx, return_focus);
-            }
         }
-        self.state.retained_scratches.insert(
-            key,
-            RetainedScratchState {
-                pane_id: popup.pane_id,
-                terminal_id: popup.terminal_id,
-                width: popup.width,
-                height: popup.height,
-            },
-        );
         if self.state.active.is_some() {
             self.state.settle_terminal_mode_after_focus();
         } else {
             self.state.mode = Mode::Navigate;
         }
+        self.render_dirty
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.render_notify.notify_one();
+        true
+    }
+
+    /// Hide a visible retained scratch before chrome UI takes over input.
+    /// Preserves the chrome mode already set by the caller.
+    pub(crate) fn hide_retained_scratch_for_chrome_mode(&mut self) -> bool {
+        if !self.popup_is_retained_scratch() {
+            return false;
+        }
+        if matches!(self.state.mode, Mode::Terminal | Mode::Prefix) {
+            return false;
+        }
+        let mode = self.state.mode;
+        if !self.state.stash_visible_retained_scratch(true) {
+            return false;
+        }
+        self.state.mode = mode;
         self.render_dirty
             .store(true, std::sync::atomic::Ordering::Release);
         self.render_notify.notify_one();
@@ -568,17 +564,50 @@ mod tests {
     }
 
     #[test]
-    fn retained_scratch_hide_restores_recorded_focus_when_it_still_exists() {
+    fn retained_scratch_hide_keeps_focus_after_navigation_underneath() {
         let mut app = app_with_popup();
         let root_pane = app.state.workspaces[0].focused_pane_id().unwrap();
         let other_pane = app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
-        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(other_pane));
+        app.state.workspaces[0].tabs[0].layout.focus_pane(root_pane);
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(root_pane));
+
         let key = retained_key(&app, "focus");
+        app.state.popup_pane.as_mut().unwrap().retained_key = Some(key);
+        app.state.popup_pane.as_mut().unwrap().return_focus = Some(root_pane);
+
+        assert!(app.state.focus_pane_in_workspace(0, other_pane));
+        assert_eq!(
+            app.state.popup_pane.as_ref().unwrap().return_focus,
+            Some(other_pane)
+        );
+
+        assert!(app.hide_retained_scratch());
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(other_pane));
+    }
+
+    #[test]
+    fn retained_scratch_hide_restores_recorded_focus_when_unchanged() {
+        let mut app = app_with_popup();
+        let root_pane = app.state.workspaces[0].focused_pane_id().unwrap();
+        let key = retained_key(&app, "focus-unchanged");
         app.state.popup_pane.as_mut().unwrap().retained_key = Some(key);
         app.state.popup_pane.as_mut().unwrap().return_focus = Some(root_pane);
 
         assert!(app.hide_retained_scratch());
         assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(root_pane));
+    }
+
+    #[test]
+    fn retained_scratch_hides_before_chrome_mode_without_rewinding_mode() {
+        let mut app = app_with_popup();
+        let key = retained_key(&app, "chrome");
+        app.state.popup_pane.as_mut().unwrap().retained_key = Some(key.clone());
+        app.state.mode = Mode::Settings;
+
+        assert!(app.hide_retained_scratch_for_chrome_mode());
+        assert!(app.state.popup_pane.is_none());
+        assert!(app.state.retained_scratches.contains_key(&key));
+        assert_eq!(app.state.mode, Mode::Settings);
     }
 
     #[test]

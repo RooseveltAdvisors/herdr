@@ -1572,6 +1572,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retained_scratch_send_prefix_goes_to_popup_runtime() {
+        let mut app = app_for_mouse_test();
+        let mut workspace = crate::workspace::Workspace::test_new("w1");
+        let focused = workspace.focused_pane_id().unwrap();
+        let (tiled_runtime, mut tiled_rx) =
+            crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        workspace.tabs[0].runtimes.insert(focused, tiled_runtime);
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+
+        let (popup_runtime, mut popup_rx) =
+            crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        app.install_test_popup_runtime(popup_runtime);
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: "w1".into(),
+                plugin_id: "test.floax".into(),
+                action_id: "toggle".into(),
+            },
+            Some(focused),
+        );
+
+        let prefix = TerminalKey::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+        app.handle_terminal_key_headless(prefix);
+        assert_eq!(app.state.mode, Mode::Prefix);
+        app.handle_prefix_key(prefix);
+
+        assert_eq!(popup_rx.try_recv().unwrap().as_ref(), b"\x02");
+        assert!(tiled_rx.try_recv().is_err());
+        assert_eq!(app.state.mode, Mode::Terminal);
+    }
+
+    #[tokio::test]
     async fn local_popup_input_waits_for_channel_capacity() {
         let mut app = app_for_mouse_test();
         let (runtime, mut rx) =

@@ -293,6 +293,7 @@ impl AppState {
         };
         if previous.as_ref() != Some(&target) {
             self.previous_pane_focus = previous;
+            self.sync_visible_retained_scratch_return_focus();
         }
     }
 
@@ -300,6 +301,7 @@ impl AppState {
         let current = self.current_pane_focus_target();
         if previous != current {
             self.previous_pane_focus = previous;
+            self.sync_visible_retained_scratch_return_focus();
         }
     }
 
@@ -340,6 +342,7 @@ impl AppState {
             self.previous_pane_focus = previous;
             self.mark_session_dirty();
             self.sync_copy_mode_with_focus();
+            self.sync_visible_retained_scratch_return_focus();
             return true;
         }
         false
@@ -355,6 +358,7 @@ impl AppState {
         &mut self,
         terminal_runtimes: &crate::terminal::TerminalRuntimeRegistry,
     ) {
+        let _ = self.stash_visible_retained_scratch(true);
         self.navigator.query.clear();
         self.navigator.search_focused = false;
         self.navigator.state_filter = None;
@@ -1108,6 +1112,60 @@ impl AppState {
             .is_some_and(|tab_idx| tab_idx == self.workspaces[ws_idx].active_tab)
     }
 
+    /// Move a visible retained scratch into `retained_scratches`.
+    ///
+    /// When `restore_focus` is true, re-focus `return_focus` if it still exists.
+    /// Does not settle mode or mark render dirty — callers own those side effects.
+    pub(crate) fn stash_visible_retained_scratch(&mut self, restore_focus: bool) -> bool {
+        let Some(popup) = self.popup_pane.take() else {
+            return false;
+        };
+        let Some(key) = popup.retained_key.clone() else {
+            self.popup_pane = Some(popup);
+            return false;
+        };
+
+        if restore_focus {
+            if let Some(ws_idx) = self
+                .workspaces
+                .iter()
+                .position(|workspace| workspace.id == key.workspace_id)
+            {
+                if let Some(return_focus) = popup.return_focus {
+                    self.focus_pane_in_workspace(ws_idx, return_focus);
+                }
+            }
+        }
+
+        self.retained_scratches.insert(
+            key,
+            crate::app::state::RetainedScratchState {
+                pane_id: popup.pane_id,
+                terminal_id: popup.terminal_id,
+            },
+        );
+        true
+    }
+
+    /// Keep `return_focus` aligned with tiled focus while a retained scratch is visible,
+    /// so hide/toggle never rewinds intentional pane/tab/agent navigation underneath.
+    pub(crate) fn sync_visible_retained_scratch_return_focus(&mut self) {
+        if self
+            .popup_pane
+            .as_ref()
+            .is_none_or(|popup| popup.retained_key.is_none())
+        {
+            return;
+        }
+        let return_focus = self
+            .active
+            .and_then(|ws_idx| self.workspaces.get(ws_idx))
+            .and_then(crate::workspace::Workspace::focused_pane_id);
+        if let Some(popup) = self.popup_pane.as_mut() {
+            popup.return_focus = return_focus;
+        }
+    }
+
     fn hide_retained_scratch_before_workspace_switch(&mut self, target_workspace_id: &str) {
         let should_hide = self
             .popup_pane
@@ -1117,22 +1175,7 @@ impl AppState {
         if !should_hide {
             return;
         }
-        let Some(popup) = self.popup_pane.take() else {
-            return;
-        };
-        let Some(key) = popup.retained_key else {
-            self.popup_pane = Some(popup);
-            return;
-        };
-        self.retained_scratches.insert(
-            key,
-            crate::app::state::RetainedScratchState {
-                pane_id: popup.pane_id,
-                terminal_id: popup.terminal_id,
-                width: popup.width,
-                height: popup.height,
-            },
-        );
+        let _ = self.stash_visible_retained_scratch(false);
     }
 
     pub fn switch_workspace(&mut self, idx: usize) {

@@ -95,11 +95,13 @@ pub(super) fn global_menu_actions(state: &AppState) -> Vec<GlobalMenuAction> {
 }
 
 pub(super) fn open_global_menu(state: &mut AppState) {
+    let _ = state.stash_visible_retained_scratch(true);
     state.global_menu = MenuListState::new(0);
     state.mode = Mode::GlobalMenu;
 }
 
 pub(super) fn open_keybind_help(state: &mut AppState) {
+    let _ = state.stash_visible_retained_scratch(true);
     state.keybind_help.scroll = 0;
     state.keybind_help.query.clear();
     state.keybind_help.search_focused = false;
@@ -372,6 +374,7 @@ pub(super) fn open_rename_workspace(
     terminal_runtimes: &crate::terminal::TerminalRuntimeRegistry,
     ws_idx: usize,
 ) {
+    let _ = state.stash_visible_retained_scratch(true);
     state.pending_workspace_create_cwd = None;
     state.selected = ws_idx;
     state.rename_pane_target = None;
@@ -382,6 +385,7 @@ pub(super) fn open_rename_workspace(
 }
 
 pub(crate) fn open_new_workspace_dialog(state: &mut AppState, cwd: std::path::PathBuf) {
+    let _ = state.stash_visible_retained_scratch(true);
     let suggested_name = crate::workspace::derive_label_from_cwd(&cwd);
     state.creating_new_tab = false;
     state.requested_new_tab_name = None;
@@ -393,6 +397,7 @@ pub(crate) fn open_new_workspace_dialog(state: &mut AppState, cwd: std::path::Pa
 }
 
 pub(super) fn open_rename_active_tab(state: &mut AppState, replace_on_type: bool) {
+    let _ = state.stash_visible_retained_scratch(true);
     state.creating_new_tab = false;
     state.requested_new_tab_name = None;
     state.pending_workspace_create_cwd = None;
@@ -413,15 +418,17 @@ pub(super) fn open_rename_pane(state: &mut AppState, pane_id: crate::layout::Pan
     let Some(pane) = ws.pane_state(pane_id) else {
         return;
     };
-    let terminal = state.terminals.get(&pane.attached_terminal_id);
+    let manual_label = state
+        .terminals
+        .get(&pane.attached_terminal_id)
+        .and_then(|terminal| terminal.manual_label.clone());
+    let _ = state.stash_visible_retained_scratch(true);
     state.creating_new_tab = false;
     state.requested_new_tab_name = None;
     state.pending_workspace_create_cwd = None;
     state.rename_pane_target = Some(pane_id);
-    state.name_input = terminal
-        .and_then(|t| t.manual_label.clone())
-        .unwrap_or_default();
-    state.name_input_replace_on_type = terminal.and_then(|t| t.manual_label.as_ref()).is_none();
+    state.name_input_replace_on_type = manual_label.is_none();
+    state.name_input = manual_label.unwrap_or_default();
     state.mode = Mode::RenamePane;
 }
 
@@ -439,6 +446,7 @@ fn next_new_tab_default_name(state: &AppState) -> String {
 }
 
 pub(super) fn open_new_tab_dialog(state: &mut AppState) {
+    let _ = state.stash_visible_retained_scratch(true);
     state.creating_new_tab = true;
     state.requested_new_tab_name = None;
     state.pending_workspace_create_cwd = None;
@@ -733,6 +741,7 @@ pub(crate) fn handle_resize_key(state: &mut AppState, raw_key: TerminalKey) {
 }
 
 pub(super) fn open_confirm_close(state: &mut AppState) {
+    let _ = state.stash_visible_retained_scratch(true);
     state.mode = Mode::ConfirmClose;
 }
 

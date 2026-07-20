@@ -78,8 +78,15 @@ impl App {
         &mut self,
         key: TerminalKey,
     ) -> Option<super::TerminalInputTarget> {
+        if self.popup_is_retained_scratch()
+            && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix)
+        {
+            self.hide_retained_scratch_for_chrome_mode();
+        }
+        // One-shot popups always consume keys. Retained scratches consume keys only in
+        // Terminal mode; Prefix and other chrome modes are UI-owned.
         if self.state.popup_pane.is_some()
-            && !(self.popup_is_retained_scratch() && self.state.mode == Mode::Prefix)
+            && !(self.popup_is_retained_scratch() && self.state.mode != Mode::Terminal)
         {
             return self.handle_terminal_key(key).await;
         }

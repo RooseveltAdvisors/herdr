@@ -64,8 +64,6 @@ pub(crate) struct RetainedScratchKey {
 pub(crate) struct RetainedScratchState {
     pub pane_id: PaneId,
     pub terminal_id: crate::terminal::TerminalId,
-    pub width: Option<crate::popup_size::PopupSize>,
-    pub height: Option<crate::popup_size::PopupSize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

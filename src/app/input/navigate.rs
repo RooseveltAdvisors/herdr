@@ -121,6 +121,7 @@ impl App {
             self.cancel_copy_mode_if_active();
             self.execute_tui_navigate_action(action, ActionContext::Prefix);
         }
+        self.hide_retained_scratch_for_chrome_mode();
         self.selection_autoscroll_deadline = None;
     }
 
@@ -257,6 +258,7 @@ impl App {
                 }
             }
             NavigateAction::WorkspacePicker => {
+                let _ = self.state.stash_visible_retained_scratch(true);
                 self.state.mobile_switcher_scroll = 0;
                 self.state.mode = Mode::Navigate;
             }
@@ -384,7 +386,10 @@ impl App {
                 self.zoom_focused_pane_via_api();
                 leave_navigate_mode(&mut self.state);
             }
-            NavigateAction::EnterResizeMode => self.state.mode = Mode::Resize,
+            NavigateAction::EnterResizeMode => {
+                let _ = self.state.stash_visible_retained_scratch(true);
+                self.state.mode = Mode::Resize;
+            }
             NavigateAction::ToggleSidebar => {
                 self.state.sidebar_collapsed = !self.state.sidebar_collapsed;
                 leave_navigate_mode(&mut self.state);
@@ -756,13 +761,16 @@ impl App {
     }
 
     fn pass_through_key_to_focused_pane(&mut self, key: TerminalKey) -> bool {
-        let Some(ws_idx) = self.state.active else {
-            return false;
+        let rt = if self.popup_is_retained_scratch() {
+            self.popup_runtime()
+        } else {
+            let Some(ws_idx) = self.state.active else {
+                return false;
+            };
+            self.state
+                .focused_runtime_in_workspace(&self.terminal_runtimes, ws_idx)
         };
-        let Some(rt) = self
-            .state
-            .focused_runtime_in_workspace(&self.terminal_runtimes, ws_idx)
-        else {
+        let Some(rt) = rt else {
             return false;
         };
 
