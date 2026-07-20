@@ -122,6 +122,7 @@ impl App {
             error: None,
             creating: false,
         });
+        let _ = self.state.stash_visible_retained_scratch(true);
         self.state.mode = Mode::NewLinkedWorktree;
     }
 
@@ -149,6 +150,7 @@ impl App {
             removing: false,
             force_confirmation: false,
         });
+        let _ = self.state.stash_visible_retained_scratch(true);
         self.state.mode = Mode::ConfirmRemoveWorktree;
     }
 
@@ -231,6 +233,7 @@ impl App {
             search_focused: false,
             error: None,
         });
+        let _ = self.state.stash_visible_retained_scratch(true);
         self.state.mode = Mode::OpenExistingWorktree;
     }
 

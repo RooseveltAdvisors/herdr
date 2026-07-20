@@ -141,7 +141,15 @@ impl App {
     }
 
     pub(super) async fn handle_paste(&mut self, text: String) {
-        if self.state.popup_pane.is_some() {
+        if self.popup_is_retained_scratch()
+            && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix)
+        {
+            self.hide_retained_scratch_for_chrome_mode();
+        }
+        // One-shot popups always consume paste. Retained scratches only in Terminal mode.
+        if self.state.popup_pane.is_some()
+            && !(self.popup_is_retained_scratch() && self.state.mode != Mode::Terminal)
+        {
             if let Some(runtime) = self.popup_runtime() {
                 let _ = runtime.send_paste(text).await;
             } else {
@@ -310,8 +318,14 @@ impl App {
         }
 
         if self.state.popup_pane.is_some() {
-            self.handle_popup_mouse(mouse);
-            return;
+            if self.popup_is_retained_scratch()
+                && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix)
+            {
+                self.hide_retained_scratch_for_chrome_mode();
+            } else {
+                self.handle_popup_mouse(mouse);
+                return;
+            }
         }
         if self.handle_overlay_mouse(mouse) {
             return;
