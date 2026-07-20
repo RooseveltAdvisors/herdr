@@ -1742,7 +1742,6 @@ impl App {
                             }
                         }
                     }
-                    self.drain_pending_session_surface_layout_update();
                 }
                 crate::raw_input::RawInputEvent::OuterFocusGained => {
                     self.send_outer_focus_event(crate::ghostty::FocusEvent::Gained);
@@ -1769,6 +1768,7 @@ impl App {
                 crate::raw_input::RawInputEvent::Unsupported => {}
             }
             self.sync_prefix_input_source(previous_mode);
+            self.drain_pending_session_surface_layout_update();
         }
     }
 
@@ -1788,6 +1788,7 @@ impl App {
             if let Some(text) = crate::platform::read_clipboard_text() {
                 self.paste_into_active_text_input(&text);
             }
+            self.drain_pending_session_surface_layout_update();
             return;
         }
 
@@ -5919,6 +5920,77 @@ last_pane = "prefix+tab"
         assert!(app.state.retained_scratches.contains_key(&key));
         assert!(popup_rx.try_recv().is_err());
         assert!(tiled_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn route_client_events_drains_pending_layout_after_terminal_direct_stash() {
+        let mut app = test_app();
+        let mut workspace = Workspace::test_new("scratch");
+        let focused = workspace.focused_pane_id().unwrap();
+        let (tiled_runtime, _tiled_rx) = TerminalRuntime::test_with_channel(80, 24);
+        workspace.tabs[0].runtimes.insert(focused, tiled_runtime);
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+        app.state.keybinds.settings = crate::config::ActionKeybinds::direct("f12");
+        app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+
+        let (popup_runtime, _popup_rx) = TerminalRuntime::test_with_channel(40, 12);
+        app.install_test_popup_runtime(popup_runtime);
+        let public_popup_id = {
+            app.mark_test_popup_retained(
+                state::RetainedScratchKey {
+                    workspace_id: app.state.workspaces[0].id.clone(),
+                    plugin_id: "test.floax".into(),
+                    action_id: "toggle".into(),
+                },
+                Some(focused),
+            );
+            app.public_visible_retained_scratch_id()
+                .expect("retained scratch public id")
+        };
+
+        let plugin_pane = app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+        app.state.ensure_test_terminals();
+        app.state.workspaces[0].tabs[0].layout.focus_pane(plugin_pane);
+        app.state.plugin_panes.insert(
+            plugin_pane,
+            state::PluginPaneRecord {
+                plugin_id: "test.leap".into(),
+                entrypoint: "leap".into(),
+            },
+        );
+        assert!(app.state.retained_scratch_is_obscured_by_plugin_pane());
+
+        let before = app.event_hub.current_sequence();
+        app.route_client_events(
+            vec![raw_key(
+                KeyCode::F(12),
+                KeyModifiers::NONE,
+                KeyEventKind::Press,
+            )],
+            true,
+        );
+
+        assert_eq!(app.state.mode, Mode::Settings);
+        assert!(app.state.popup_pane.is_none());
+        assert!(!app.state.pending_session_surface_layout_update);
+        let layout = app
+            .event_hub
+            .events_after(before)
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find_map(|envelope| match &envelope.data {
+                crate::api::schema::EventData::LayoutUpdated { layout } => Some(layout.clone()),
+                _ => None,
+            })
+            .expect("terminal direct stash should emit layout.updated");
+        assert_ne!(layout.focused_pane_id, public_popup_id);
+        assert!(layout
+            .panes
+            .iter()
+            .all(|pane| pane.pane_id != public_popup_id));
     }
 
     #[tokio::test]
