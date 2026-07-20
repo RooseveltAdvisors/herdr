@@ -363,10 +363,13 @@ impl App {
             .as_ref()
             .and_then(|pane| pane.cwd.clone())
             .or_else(|| Some(self.default_cwd_for_workspace(ws_idx).display().to_string()));
-        let selected_text = focused_pane
-            .as_ref()
-            .and_then(|pane| self.parse_pane_id(&pane.pane_id))
-            .and_then(|(_, pane_id)| self.selected_text_for_pane(pane_id));
+        let selected_text = focused_pane.as_ref().and_then(|pane| {
+            let pane_id = self
+                .parse_visible_retained_scratch_id(&pane.pane_id)
+                .or_else(|| self.parse_pane_id(&pane.pane_id))
+                .map(|(_, pane_id)| pane_id)?;
+            self.selected_text_for_pane(ws_idx, pane_id)
+        });
         PluginInvocationContext {
             workspace_id: Some(workspace.workspace_id),
             workspace_label: Some(workspace.label),
@@ -386,18 +389,17 @@ impl App {
         }
     }
 
-    fn selected_text_for_pane(&self, pane_id: crate::layout::PaneId) -> Option<String> {
+    fn selected_text_for_pane(
+        &self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+    ) -> Option<String> {
         let selection = self.state.selection.as_ref()?;
         if selection.pane_id != pane_id || !selection.is_visible() {
             return None;
         }
-        let terminal_id = self
-            .state
-            .workspaces
-            .iter()
-            .find_map(|workspace| workspace.terminal_id(pane_id))?;
-        self.terminal_runtimes
-            .get(terminal_id)
+        self.state
+            .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
             .and_then(|runtime| runtime.extract_selection(selection))
             .filter(|text| !text.is_empty())
     }
@@ -485,6 +487,16 @@ mod tests {
             app.state.workspaces[0].focused_pane_id(),
             Some(tiled_pane_id)
         );
+
+        app.state.selection = Some(crate::selection::Selection::range(
+            popup_pane_id,
+            0,
+            0,
+            4,
+            None,
+        ));
+        let selected_context = app.current_plugin_context("floax-selected-text");
+        assert_eq!(selected_context.selected_text.as_deref(), Some("FLOAX"));
 
         let plugin_pane_id =
             app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);

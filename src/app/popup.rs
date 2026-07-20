@@ -31,6 +31,8 @@ impl App {
             return false;
         };
         self.state
+            .clear_copy_mode_for_removed_panes(std::iter::once(popup.pane_id));
+        self.state
             .direct_attach_resize_locks
             .remove(&popup.terminal_id);
         self.state.terminals.remove(&popup.terminal_id);
@@ -451,6 +453,27 @@ mod tests {
         assert_eq!(app.state.mode, Mode::Copy);
         let copy_mode = app.state.copy_mode.as_ref().expect("copy mode");
         assert_eq!((copy_mode.cursor_row, copy_mode.cursor_col), (2, 4));
+    }
+
+    #[test]
+    fn close_popup_clears_copy_mode_targeting_popup_pane() {
+        let mut app = app_with_popup();
+        let popup_pane_id = app.state.popup_pane.as_ref().unwrap().pane_id;
+        app.state.copy_mode = Some(crate::app::state::CopyModeState {
+            pane_id: popup_pane_id,
+            cursor_row: 1,
+            cursor_col: 2,
+            entry_offset_from_bottom: 0,
+            selection: None,
+            search: Default::default(),
+        });
+        app.state.mode = Mode::Copy;
+
+        assert!(app.close_popup_pane());
+
+        assert!(app.state.copy_mode.is_none());
+        assert_eq!(app.state.mode, Mode::Terminal);
+        app.state.assert_invariants_for_test();
     }
 
     #[test]

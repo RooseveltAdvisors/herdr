@@ -324,7 +324,7 @@ impl App {
                 && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix | Mode::Copy)
             {
                 self.hide_retained_scratch_for_chrome_mode();
-            } else if self.retained_scratch_copy_mode_consumes_mouse(mouse) {
+            } else if self.retained_scratch_ui_mode_consumes_mouse(mouse) {
                 return;
             } else if !(self.popup_is_retained_scratch()
                 && (self.state.mode != Mode::Terminal
@@ -457,17 +457,23 @@ impl App {
         }
     }
 
-    fn retained_scratch_copy_mode_consumes_mouse(&self, mouse: MouseEvent) -> bool {
-        if self.state.mode != Mode::Copy || !self.popup_is_retained_scratch() {
+    fn retained_scratch_ui_mode_consumes_mouse(&self, mouse: MouseEvent) -> bool {
+        if !self.popup_is_retained_scratch() {
             return false;
         }
         let Some(popup) = self.state.visible_retained_scratch() else {
             return false;
         };
-        let Some(copy_mode) = self.state.copy_mode.as_ref() else {
-            return false;
+        let consume = match self.state.mode {
+            Mode::Copy => self
+                .state
+                .copy_mode
+                .as_ref()
+                .is_some_and(|copy_mode| copy_mode.pane_id == popup.pane_id),
+            Mode::Prefix => true,
+            _ => false,
         };
-        if copy_mode.pane_id != popup.pane_id {
+        if !consume {
             return false;
         }
         let Some((_outer, inner)) =
