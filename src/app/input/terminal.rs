@@ -1619,7 +1619,9 @@ mod tests {
         let (plugin_runtime, mut plugin_rx) =
             crate::terminal::TerminalRuntime::test_with_channel(40, 2);
         workspace.tabs[0].runtimes.insert(tiled, tiled_runtime);
-        workspace.tabs[0].runtimes.insert(plugin_pane, plugin_runtime);
+        workspace.tabs[0]
+            .runtimes
+            .insert(plugin_pane, plugin_runtime);
         workspace.tabs[0].layout.focus_pane(plugin_pane);
         app.state.workspaces = vec![workspace];
         app.state.active = Some(0);

@@ -2579,7 +2579,10 @@ mod tests {
         else {
             panic!("expected session.snapshot response: {response}");
         };
-        assert_eq!(snapshot.focused_pane_id.as_deref(), Some(public_popup_id.as_str()));
+        assert_eq!(
+            snapshot.focused_pane_id.as_deref(),
+            Some(public_popup_id.as_str())
+        );
         let scratch_pane = snapshot
             .panes
             .iter()
@@ -2722,13 +2725,18 @@ mod tests {
     async fn api_pane_current_ignores_scratch_when_plugin_obscures() {
         let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
             app_with_visible_retained_scratch();
-        let tiled_pane_id = app.state.workspaces[0].focused_pane_id().expect("tiled focus");
+        let tiled_pane_id = app.state.workspaces[0]
+            .focused_pane_id()
+            .expect("tiled focus");
         let public_tiled_id = app
             .public_pane_id(0, tiled_pane_id)
             .expect("public tiled id");
-        let plugin_pane = app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+        let plugin_pane =
+            app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
         app.state.ensure_test_terminals();
-        app.state.workspaces[0].tabs[0].layout.focus_pane(plugin_pane);
+        app.state.workspaces[0].tabs[0]
+            .layout
+            .focus_pane(plugin_pane);
         app.state.plugin_panes.insert(
             plugin_pane,
             crate::app::state::PluginPaneRecord {
@@ -2759,7 +2767,9 @@ mod tests {
     async fn api_copy_mode_jump_stashes_visible_scratch_before_tiled_target() {
         let (mut app, _public_popup_id, popup_pane_id, _popup_input) =
             app_with_visible_retained_scratch();
-        let tiled_pane_id = app.state.workspaces[0].focused_pane_id().expect("tiled focus");
+        let tiled_pane_id = app.state.workspaces[0]
+            .focused_pane_id()
+            .expect("tiled focus");
         let public_tiled_id = app
             .public_pane_id(0, tiled_pane_id)
             .expect("public tiled id");
@@ -2769,15 +2779,9 @@ mod tests {
             .expect("tiled runtime")
             .content_revision();
 
-        let response = app.handle_api_request(copy_mode_jump_request(
-            public_tiled_id,
-            0,
-            1,
-            revision,
-            0,
-        ));
-        let _: SuccessResponse =
-            serde_json::from_str(&response).expect("copy-mode jump response");
+        let response =
+            app.handle_api_request(copy_mode_jump_request(public_tiled_id, 0, 1, revision, 0));
+        let _: SuccessResponse = serde_json::from_str(&response).expect("copy-mode jump response");
         let copy_mode = app.state.copy_mode.as_ref().expect("copy mode");
         assert_eq!(copy_mode.pane_id, tiled_pane_id);
         assert_ne!(copy_mode.pane_id, popup_pane_id);

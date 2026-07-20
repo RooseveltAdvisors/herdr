@@ -5951,9 +5951,12 @@ last_pane = "prefix+tab"
                 .expect("retained scratch public id")
         };
 
-        let plugin_pane = app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+        let plugin_pane =
+            app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
         app.state.ensure_test_terminals();
-        app.state.workspaces[0].tabs[0].layout.focus_pane(plugin_pane);
+        app.state.workspaces[0].tabs[0]
+            .layout
+            .focus_pane(plugin_pane);
         app.state.plugin_panes.insert(
             plugin_pane,
             state::PluginPaneRecord {
@@ -6174,7 +6177,10 @@ last_pane = "prefix+tab"
         app.state.enter_copy_mode(&app.terminal_runtimes);
         assert_eq!(app.state.mode, Mode::Copy);
         assert_eq!(
-            app.state.copy_mode.as_ref().map(|copy_mode| copy_mode.pane_id),
+            app.state
+                .copy_mode
+                .as_ref()
+                .map(|copy_mode| copy_mode.pane_id),
             Some(popup_pane_id)
         );
         let (_, inner) =
@@ -6196,7 +6202,10 @@ last_pane = "prefix+tab"
 
         assert_eq!(app.state.mode, Mode::Copy);
         assert_eq!(
-            app.state.copy_mode.as_ref().map(|copy_mode| copy_mode.pane_id),
+            app.state
+                .copy_mode
+                .as_ref()
+                .map(|copy_mode| copy_mode.pane_id),
             Some(popup_pane_id)
         );
         assert!(app.state.selection.is_none());
@@ -6245,7 +6254,10 @@ last_pane = "prefix+tab"
         for (column, row) in [
             (inner.x, inner.y),
             (outer.x.saturating_sub(1), outer.y),
-            (app.state.view.terminal_area.x, app.state.view.terminal_area.y),
+            (
+                app.state.view.terminal_area.x,
+                app.state.view.terminal_area.y,
+            ),
         ] {
             app.route_client_events(
                 vec![crate::raw_input::RawInputEvent::Mouse(
@@ -6261,7 +6273,11 @@ last_pane = "prefix+tab"
                 true,
             );
 
-            assert_eq!(app.state.mode, Mode::Prefix, "mode changed at {column},{row}");
+            assert_eq!(
+                app.state.mode,
+                Mode::Prefix,
+                "mode changed at {column},{row}"
+            );
             assert!(
                 app.state.selection.is_none(),
                 "selection started at {column},{row}"

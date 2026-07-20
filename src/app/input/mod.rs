@@ -485,7 +485,9 @@ impl App {
             return false;
         }
         // Prefix/Copy own the scratch surface; only sidebar/tab-bar chrome may fall through.
-        !self.state.on_retained_scratch_ui_chrome(mouse.column, mouse.row)
+        !self
+            .state
+            .on_retained_scratch_ui_chrome(mouse.column, mouse.row)
     }
 
     fn handle_popup_mouse(&mut self, mouse: MouseEvent) {
