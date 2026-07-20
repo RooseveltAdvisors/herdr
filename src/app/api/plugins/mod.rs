@@ -132,6 +132,7 @@ impl App {
                 .retain(|_, record| record.plugin_id != plugin_id);
             self.clear_agent_view_for_source(&format!("plugin:{plugin_id}"));
             self.state.remove_retained_scratches_for_plugin(&plugin_id);
+            self.shutdown_detached_terminal_runtimes();
         }
         encode_success(id, ResponseResult::PluginUnlinked { plugin_id, removed })
     }
@@ -766,6 +767,7 @@ impl App {
         if !enabled {
             self.clear_agent_view_for_source(&format!("plugin:{plugin_id}"));
             self.state.remove_retained_scratches_for_plugin(&plugin_id);
+            self.shutdown_detached_terminal_runtimes();
         }
         if enabled {
             encode_success(id, ResponseResult::PluginEnabled { plugin })
@@ -3801,6 +3803,118 @@ command = ["noop"]
         assert!(!created);
         assert!(app.state.popup_pane.is_none());
         assert!(app.state.retained_scratches.contains_key(&key));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn plugin_disable_shuts_down_retained_scratch_runtime() {
+        let mut app = test_app();
+        app.state.workspaces = vec![crate::workspace::Workspace::test_new("scratch")];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = crate::app::Mode::Terminal;
+        let workspace_id = app.state.workspaces[0].id.clone();
+        let root = unique_temp_path("plugin-scratch-disable");
+        write_manifest_content(
+            &root,
+            r#"
+id = "example.scratch"
+name = "Scratch"
+version = "0.1.0"
+min_herdr_version = "0.7.4"
+platforms = ["linux", "macos", "windows"]
+
+[[actions]]
+id = "toggle"
+title = "Floax"
+contexts = ["workspace"]
+retained_scratch = true
+command = ["noop"]
+"#,
+        );
+        link_manifest(&mut app, &root);
+        let (runtime, _input_rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        let (_pane_id, terminal_id) = app.install_test_popup_runtime(runtime);
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id,
+            plugin_id: "example.scratch".into(),
+            action_id: "toggle".into(),
+        };
+        app.mark_test_popup_retained(key.clone(), None);
+        assert!(app.hide_retained_scratch());
+        assert!(app.terminal_runtimes.get(&terminal_id).is_some());
+
+        let response = app.handle_api_request(Request {
+            id: "disable".into(),
+            method: Method::PluginDisable(PluginSetEnabledParams {
+                plugin_id: key.plugin_id.clone(),
+            }),
+        });
+        assert!(matches!(
+            response_result(&response),
+            ResponseResult::PluginDisabled { .. }
+        ));
+        assert!(!app.state.retained_scratches.contains_key(&key));
+        assert!(!app.state.terminals.contains_key(&terminal_id));
+        assert!(app.terminal_runtimes.get(&terminal_id).is_none());
+        assert!(app.state.terminal_runtime_shutdowns.is_empty());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn plugin_unlink_shuts_down_retained_scratch_runtime() {
+        let mut app = test_app();
+        app.state.workspaces = vec![crate::workspace::Workspace::test_new("scratch")];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = crate::app::Mode::Terminal;
+        let workspace_id = app.state.workspaces[0].id.clone();
+        let root = unique_temp_path("plugin-scratch-unlink");
+        write_manifest_content(
+            &root,
+            r#"
+id = "example.scratch"
+name = "Scratch"
+version = "0.1.0"
+min_herdr_version = "0.7.4"
+platforms = ["linux", "macos", "windows"]
+
+[[actions]]
+id = "toggle"
+title = "Floax"
+contexts = ["workspace"]
+retained_scratch = true
+command = ["noop"]
+"#,
+        );
+        link_manifest(&mut app, &root);
+        let (runtime, _input_rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        let (_pane_id, terminal_id) = app.install_test_popup_runtime(runtime);
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id,
+            plugin_id: "example.scratch".into(),
+            action_id: "toggle".into(),
+        };
+        app.mark_test_popup_retained(key.clone(), None);
+        assert!(app.hide_retained_scratch());
+        assert!(app.terminal_runtimes.get(&terminal_id).is_some());
+
+        let response = app.handle_api_request(Request {
+            id: "unlink".into(),
+            method: Method::PluginUnlink(PluginUnlinkParams {
+                plugin_id: key.plugin_id.clone(),
+            }),
+        });
+        assert!(matches!(
+            response_result(&response),
+            ResponseResult::PluginUnlinked { removed: true, .. }
+        ));
+        assert!(!app.state.retained_scratches.contains_key(&key));
+        assert!(!app.state.terminals.contains_key(&terminal_id));
+        assert!(app.terminal_runtimes.get(&terminal_id).is_none());
+        assert!(app.state.terminal_runtime_shutdowns.is_empty());
 
         let _ = std::fs::remove_dir_all(root);
     }

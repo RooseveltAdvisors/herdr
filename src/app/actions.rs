@@ -1811,7 +1811,7 @@ impl AppState {
         }
     }
 
-    fn remove_retained_scratches_for_workspaces(
+    pub(crate) fn remove_retained_scratches_for_workspaces(
         &mut self,
         workspace_ids: &std::collections::HashSet<String>,
     ) {
@@ -3522,6 +3522,7 @@ impl AppState {
 
         let pane_terminal_id = self.terminal_id_for_pane(ws_idx, pane_id);
         let workspace_terminal_ids = self.terminal_ids_for_workspace(ws_idx);
+        let closed_workspace_id = self.workspaces.get(ws_idx).map(|ws| ws.id.clone());
         self.pane_id_aliases.retain(|_, alias| *alias != pane_id);
         self.public_pane_id_aliases
             .retain(|_, alias| *alias != pane_id);
@@ -3532,6 +3533,11 @@ impl AppState {
         self.mark_session_dirty();
 
         if should_close_workspace {
+            if let Some(workspace_id) = closed_workspace_id {
+                let mut workspace_ids = std::collections::HashSet::new();
+                workspace_ids.insert(workspace_id);
+                self.remove_retained_scratches_for_workspaces(&workspace_ids);
+            }
             self.workspaces.remove(ws_idx);
             self.remove_unattached_terminal_ids(workspace_terminal_ids);
             if self.workspaces.is_empty() {
@@ -4953,6 +4959,84 @@ mod tests {
 
         assert_eq!(state.workspaces.len(), 1);
         assert_eq!(state.workspaces[0].custom_name.as_deref(), Some("b"));
+        state.assert_invariants_for_test();
+    }
+
+    #[test]
+    fn pane_died_last_pane_clears_hidden_retained_scratch_for_workspace() {
+        let mut state = app_with_workspaces(&["a", "b"]);
+        let workspace_id = state.workspaces[0].id.clone();
+        let pane_id = *state.workspaces[0].panes.keys().next().unwrap();
+        let scratch_pane = PaneId::alloc();
+        let scratch_terminal = crate::terminal::TerminalId::alloc();
+        state.terminals.insert(
+            scratch_terminal.clone(),
+            crate::terminal::TerminalState::new(
+                scratch_terminal.clone(),
+                std::path::PathBuf::from("/scratch"),
+            ),
+        );
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id: workspace_id.clone(),
+            plugin_id: "test.floax".into(),
+            action_id: "toggle".into(),
+        };
+        state.retained_scratches.insert(
+            key.clone(),
+            crate::app::state::RetainedScratchState {
+                pane_id: scratch_pane,
+                terminal_id: scratch_terminal.clone(),
+            },
+        );
+
+        state.handle_pane_died(pane_id);
+
+        assert_eq!(state.workspaces.len(), 1);
+        assert!(!state.retained_scratches.contains_key(&key));
+        assert!(!state.terminals.contains_key(&scratch_terminal));
+        assert!(state
+            .terminal_runtime_shutdowns
+            .contains(&scratch_terminal));
+        state.assert_invariants_for_test();
+    }
+
+    #[test]
+    fn pane_died_last_pane_clears_visible_retained_scratch_for_workspace() {
+        let mut state = app_with_workspaces(&["a", "b"]);
+        let workspace_id = state.workspaces[0].id.clone();
+        let pane_id = *state.workspaces[0].panes.keys().next().unwrap();
+        let scratch_pane = PaneId::alloc();
+        let scratch_terminal = crate::terminal::TerminalId::alloc();
+        state.terminals.insert(
+            scratch_terminal.clone(),
+            crate::terminal::TerminalState::new(
+                scratch_terminal.clone(),
+                std::path::PathBuf::from("/scratch"),
+            ),
+        );
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id,
+            plugin_id: "test.floax".into(),
+            action_id: "toggle".into(),
+        };
+        state.popup_pane = Some(crate::app::state::PopupPaneState {
+            pane_id: scratch_pane,
+            terminal_id: scratch_terminal.clone(),
+            width: None,
+            height: None,
+            retained_key: Some(key),
+            return_focus: Some(pane_id),
+        });
+
+        state.handle_pane_died(pane_id);
+
+        assert_eq!(state.workspaces.len(), 1);
+        assert!(state.popup_pane.is_none());
+        assert!(state.retained_scratches.is_empty());
+        assert!(!state.terminals.contains_key(&scratch_terminal));
+        assert!(state
+            .terminal_runtime_shutdowns
+            .contains(&scratch_terminal));
         state.assert_invariants_for_test();
     }
 

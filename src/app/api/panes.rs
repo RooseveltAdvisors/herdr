@@ -832,6 +832,11 @@ impl App {
 
         let mut closed_workspace_id = None;
         if source_workspace_empty && cross_workspace {
+            let mut workspace_ids = std::collections::HashSet::new();
+            workspace_ids.insert(previous_workspace_id.clone());
+            self.state
+                .remove_retained_scratches_for_workspaces(&workspace_ids);
+            self.shutdown_detached_terminal_runtimes();
             self.state.workspaces.remove(source_ws_idx);
             closed_workspace_id = Some(previous_workspace_id.clone());
             if self.state.workspaces.is_empty() {
@@ -3064,6 +3069,64 @@ mod tests {
             Err(crate::app::terminal_targets::TerminalTargetError::NotFound { .. })
         ));
         assert!(app.resolve_agent_target(&move_result.pane.pane_id).is_ok());
+    }
+
+    #[tokio::test]
+    async fn api_pane_move_empty_source_workspace_clears_retained_scratch() {
+        let mut app = app_with_linked_worktree();
+        app.state.workspaces.push(Workspace::test_new("other"));
+        let source = app.state.workspaces[0].tabs[0].root_pane;
+        let target = app.state.workspaces[1].tabs[0].root_pane;
+        seed_terminal_states(&mut app);
+
+        let previous_workspace_id = app.state.workspaces[0].id.clone();
+        let (runtime, _input_rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        let (scratch_pane, scratch_terminal) = app.install_test_popup_runtime(runtime);
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id: previous_workspace_id.clone(),
+            plugin_id: "test.floax".into(),
+            action_id: "toggle".into(),
+        };
+        app.mark_test_popup_retained(key.clone(), None);
+        assert!(app.hide_retained_scratch());
+        assert!(app.state.retained_scratches.contains_key(&key));
+        assert!(app.terminal_runtimes.get(&scratch_terminal).is_some());
+
+        let previous_pane_id = app.public_pane_id(0, source).unwrap();
+        let target_tab_id = app.public_tab_id(1, 0).unwrap();
+        let target_pane_id = app.public_pane_id(1, target).unwrap();
+
+        let response = app.handle_pane_move(
+            "req".into(),
+            PaneMoveParams {
+                pane_id: previous_pane_id,
+                destination: PaneMoveDestination::Tab {
+                    tab_id: target_tab_id,
+                    target_pane_id: Some(target_pane_id),
+                    split: SplitDirection::Down,
+                    ratio: None,
+                },
+                focus: false,
+            },
+        );
+
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::PaneMove { move_result } = success.result else {
+            panic!("expected pane move response");
+        };
+        assert_eq!(
+            move_result.closed_workspace_id.as_deref(),
+            Some(previous_workspace_id.as_str())
+        );
+        assert!(!app.state.retained_scratches.contains_key(&key));
+        assert!(!app.state.terminals.contains_key(&scratch_terminal));
+        assert!(app.terminal_runtimes.get(&scratch_terminal).is_none());
+        assert!(!app
+            .state
+            .terminal_runtime_shutdowns
+            .contains(&scratch_terminal));
+        let _ = scratch_pane;
+        app.state.assert_invariants_for_test();
     }
 
     #[test]
