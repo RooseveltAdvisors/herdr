@@ -344,6 +344,7 @@ impl App {
 
         self.sync_toast_deadline(previous_toast);
         self.shutdown_detached_terminal_runtimes();
+        self.drain_pending_session_surface_layout_update();
     }
 
     fn reset_agent_detection_for_agents(&self, agents: &[crate::detect::Agent]) {

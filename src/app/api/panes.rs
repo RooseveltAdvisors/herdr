@@ -180,6 +180,15 @@ impl App {
     }
 
     pub(super) fn handle_pane_focus(&mut self, id: String, target: PaneTarget) -> String {
+        if self
+            .parse_visible_retained_scratch_id(&target.pane_id)
+            .is_some()
+        {
+            let Some(pane) = self.visible_retained_scratch_pane_info() else {
+                return pane_not_found(id, &target.pane_id);
+            };
+            return encode_success(id, ResponseResult::PaneInfo { pane });
+        }
         let Some((ws_idx, pane_id)) = self.parse_pane_id(&target.pane_id) else {
             return pane_not_found(id, &target.pane_id);
         };
