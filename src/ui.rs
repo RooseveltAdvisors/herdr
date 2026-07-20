@@ -1449,12 +1449,16 @@ prefix_hint_keys = ["f", "j", "space", "w", "p", "l"]
             .expect("draw prefix overlay");
 
         let row = buffer_row_text(terminal.backend().buffer(), app.view.terminal_area, 3);
-        assert!(row.contains("F leap open"));
-        assert!(row.contains("J copy mode"));
-        assert!(row.contains("Space leap open"));
-        assert!(row.contains("W session navigator"));
-        assert!(row.contains("P floax toggle"));
-        assert!(row.contains("L next workspace"));
+        // Keys-only compact bar; descriptions live in prefix+? help.
+        assert!(row.contains("F"));
+        assert!(row.contains("J"));
+        assert!(row.contains("Space"));
+        assert!(row.contains("W"));
+        assert!(row.contains("P"));
+        assert!(row.contains("L"));
+        assert!(!row.contains("leap open"));
+        assert!(!row.contains("copy mode"));
+        assert!(!row.contains("session navigator"));
     }
 
     #[test]
@@ -1470,8 +1474,10 @@ prefix_hint_keys = ["f", "j", "space", "w", "p", "l"]
 
         let row = buffer_row_text(terminal.backend().buffer(), app.view.terminal_area, 1);
         assert_eq!(crate::ui::text::display_width(&row), 24);
-        assert!(row.starts_with(" PREFIX  esc cancel  F"));
-        assert!(!row.contains("J copy mode"));
+        assert!(row.starts_with(" PREFIX  esc "));
+        assert!(row.contains("F"));
+        // Narrow terminals still clip safely without long descriptions.
+        assert!(!row.contains("leap open"));
     }
 
     #[test]

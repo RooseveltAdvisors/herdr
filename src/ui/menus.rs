@@ -105,18 +105,19 @@ pub(super) fn render_prefix_overlay(app: &AppState, frame: &mut Frame, area: Rec
             Span::styled(" keybinds", dim),
         ])
     } else {
+        // Compact keys-only chips so many bindings fit one row.
+        // Full action names stay on prefix+? keybind help.
         let mut spans = vec![
             Span::styled(" PREFIX ", mode_style),
             Span::raw(" "),
             Span::styled("esc", key),
-            Span::styled(" cancel  ", dim),
+            Span::raw(" "),
         ];
         for hint in resolved_prefix_hints(app) {
-            spans.push(Span::styled(hint.key, key));
-            spans.push(Span::styled(format!(" {}  ", hint.description), dim));
+            spans.push(Span::styled(hint.key.clone(), key));
+            spans.push(Span::raw(" "));
         }
         spans.push(Span::styled(help, key));
-        spans.push(Span::styled(" keybinds", dim));
         Line::from(spans)
     };
 
