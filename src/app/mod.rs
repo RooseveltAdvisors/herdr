@@ -692,6 +692,7 @@ impl App {
             pane_graphics_revision: 0,
             popup_pane: None,
             retained_scratches: std::collections::HashMap::new(),
+            pending_session_surface_layout_update: false,
             plugin_command_logs: Vec::new(),
             next_plugin_command_log_id: 1,
             plugin_commands_in_flight: 0,
@@ -997,11 +998,13 @@ impl App {
 
             if let Some(ws_idx) = self.state.request_new_linked_worktree.take() {
                 self.open_new_linked_worktree_dialog(ws_idx);
+                self.drain_pending_session_surface_layout_update();
                 needs_render = true;
             }
 
             if let Some(ws_idx) = self.state.request_open_existing_worktree.take() {
                 self.open_existing_worktree_dialog(ws_idx);
+                self.drain_pending_session_surface_layout_update();
                 needs_render = true;
             }
 
@@ -1020,6 +1023,7 @@ impl App {
 
             if let Some(ws_idx) = self.state.request_remove_linked_worktree.take() {
                 self.open_remove_linked_worktree_confirmation(ws_idx);
+                self.drain_pending_session_surface_layout_update();
                 needs_render = true;
             }
 
@@ -1304,6 +1308,7 @@ impl App {
         self.mark_onboarding_complete();
         self.refresh_integration_recommendations();
         crate::app::input::open_settings_at(&mut self.state, state::SettingsSection::Integrations);
+        self.drain_pending_session_surface_layout_update();
     }
 
     pub(crate) fn refresh_integration_recommendations(&mut self) {
@@ -1724,21 +1729,20 @@ impl App {
                     if self.try_route_paste_to_popup(&text) {
                     } else if self.state.mode != Mode::Terminal {
                         self.paste_into_active_text_input(&text);
-                    } else {
-                        if let Some(ws_idx) = self.state.active {
-                            if let Some(ws) = self.state.workspaces.get(ws_idx) {
-                                if let Some(focused) = ws.focused_pane_id() {
-                                    if let Some(runtime) = self.state.runtime_for_pane_in_workspace(
-                                        &self.terminal_runtimes,
-                                        ws_idx,
-                                        focused,
-                                    ) {
-                                        let _ = runtime.try_send_paste(text);
-                                    }
+                    } else if let Some(ws_idx) = self.state.active {
+                        if let Some(ws) = self.state.workspaces.get(ws_idx) {
+                            if let Some(focused) = ws.focused_pane_id() {
+                                if let Some(runtime) = self.state.runtime_for_pane_in_workspace(
+                                    &self.terminal_runtimes,
+                                    ws_idx,
+                                    focused,
+                                ) {
+                                    let _ = runtime.try_send_paste(text);
                                 }
                             }
                         }
                     }
+                    self.drain_pending_session_surface_layout_update();
                 }
                 crate::raw_input::RawInputEvent::OuterFocusGained => {
                     self.send_outer_focus_event(crate::ghostty::FocusEvent::Gained);
@@ -1847,6 +1851,7 @@ impl App {
                 // Should not be called in terminal mode.
             }
         }
+        self.drain_pending_session_surface_layout_update();
     }
 
     /// Handles a mouse event for the headless server.

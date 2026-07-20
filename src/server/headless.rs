@@ -826,12 +826,14 @@ impl HeadlessServer {
 
         if let Some(ws_idx) = self.app.state.request_new_linked_worktree.take() {
             self.app.open_new_linked_worktree_dialog(ws_idx);
+            self.app.drain_pending_session_surface_layout_update();
             needs_render = true;
             crate::render_prof::event("full_render_cause.deferred_worktree_dialog");
         }
 
         if let Some(ws_idx) = self.app.state.request_open_existing_worktree.take() {
             self.app.open_existing_worktree_dialog(ws_idx);
+            self.app.drain_pending_session_surface_layout_update();
             needs_render = true;
             crate::render_prof::event("full_render_cause.deferred_worktree_dialog");
         }
@@ -856,6 +858,7 @@ impl HeadlessServer {
 
         if let Some(ws_idx) = self.app.state.request_remove_linked_worktree.take() {
             self.app.open_remove_linked_worktree_confirmation(ws_idx);
+            self.app.drain_pending_session_surface_layout_update();
             needs_render = true;
             crate::render_prof::event("full_render_cause.deferred_worktree_dialog");
         }

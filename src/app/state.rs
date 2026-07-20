@@ -1624,6 +1624,9 @@ pub struct AppState {
     /// Hidden workspace-local scratch shells. A visible scratch lives in `popup_pane`.
     pub(crate) retained_scratches:
         std::collections::HashMap<RetainedScratchKey, RetainedScratchState>,
+    /// Set when retained-scratch visibility changed via AppState helpers that cannot emit
+    /// `layout.updated` themselves. App drains this into a session-surface layout event.
+    pub(crate) pending_session_surface_layout_update: bool,
     /// Recent plugin action/event command executions.
     pub(crate) plugin_command_logs: Vec<crate::api::schema::PluginCommandLogInfo>,
     pub(crate) next_plugin_command_log_id: u64,
@@ -2047,6 +2050,7 @@ impl AppState {
             pane_graphics_revision: 0,
             popup_pane: None,
             retained_scratches: std::collections::HashMap::new(),
+            pending_session_surface_layout_update: false,
             plugin_command_logs: Vec::new(),
             next_plugin_command_log_id: 1,
             plugin_commands_in_flight: 0,

@@ -88,13 +88,16 @@ impl App {
         if self.state.popup_pane.is_some()
             && !(self.popup_is_retained_scratch() && self.state.mode != Mode::Terminal)
         {
-            return self.handle_terminal_key(key).await;
+            let target = self.handle_terminal_key(key).await;
+            self.drain_pending_session_surface_layout_update();
+            return target;
         }
         let key_event = key.as_key_event();
         if modal_paste_target_active(&self.state) && is_modal_paste_shortcut(&key_event) {
             if let Some(text) = crate::platform::read_clipboard_text() {
                 self.paste_into_active_text_input(&text);
             }
+            self.drain_pending_session_surface_layout_update();
             return None;
         }
         if self.state.mode != Mode::Copy {
@@ -137,6 +140,7 @@ impl App {
                 Mode::Terminal => unreachable!(),
             },
         }
+        self.drain_pending_session_surface_layout_update();
         None
     }
 
@@ -157,10 +161,12 @@ impl App {
             } else {
                 self.close_popup_pane();
             }
+            self.drain_pending_session_surface_layout_update();
             return;
         }
         if self.state.mode != Mode::Terminal {
             self.paste_into_active_text_input(&text);
+            self.drain_pending_session_surface_layout_update();
             return;
         }
 
@@ -172,6 +178,7 @@ impl App {
                 let _ = rt.send_paste(text).await;
             }
         }
+        self.drain_pending_session_surface_layout_update();
     }
 
     pub(crate) fn paste_into_active_text_input(&mut self, text: &str) -> bool {
@@ -455,6 +462,7 @@ impl App {
             self.selection_autoscroll_deadline =
                 Some(std::time::Instant::now() + super::SELECTION_AUTOSCROLL_INTERVAL);
         }
+        self.drain_pending_session_surface_layout_update();
     }
 
     fn retained_scratch_ui_mode_consumes_mouse(&self, mouse: MouseEvent) -> bool {

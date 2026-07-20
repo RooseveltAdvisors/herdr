@@ -1189,6 +1189,7 @@ impl AppState {
                 terminal_id: popup.terminal_id,
             },
         );
+        self.pending_session_surface_layout_update = true;
         true
     }
 
@@ -1917,6 +1918,7 @@ impl AppState {
             if let Some(popup) = self.popup_pane.take() {
                 removed_pane_ids.push(popup.pane_id);
                 self.queue_retained_scratch_shutdown(popup.terminal_id);
+                self.pending_session_surface_layout_update = true;
             }
         }
 
@@ -1946,6 +1948,7 @@ impl AppState {
             if let Some(popup) = self.popup_pane.take() {
                 removed_pane_ids.push(popup.pane_id);
                 self.queue_retained_scratch_shutdown(popup.terminal_id);
+                self.pending_session_surface_layout_update = true;
             }
         }
 

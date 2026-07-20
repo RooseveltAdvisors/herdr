@@ -134,7 +134,10 @@ impl App {
             .caller_pane_id
             .as_deref()
             .map_or_else(
-                || self.state.visible_retained_scratch().is_some(),
+                || {
+                    self.state.visible_retained_scratch().is_some()
+                        && !self.state.retained_scratch_is_obscured_by_plugin_pane()
+                },
                 |pane_id| self.parse_visible_retained_scratch_id(pane_id).is_some(),
             )
             .then(|| self.visible_retained_scratch_pane_info())
@@ -236,7 +239,10 @@ impl App {
         params: PaneProcessInfoParams,
     ) -> String {
         let retained_target = params.pane_id.as_deref().map_or_else(
-            || self.state.visible_retained_scratch().is_some(),
+            || {
+                self.state.visible_retained_scratch().is_some()
+                    && !self.state.retained_scratch_is_obscured_by_plugin_pane()
+            },
             |pane_id| self.parse_visible_retained_scratch_id(pane_id).is_some(),
         );
         let (runtime, public_pane_id) = if retained_target {
@@ -2644,6 +2650,100 @@ mod tests {
             .expect("show should emit layout.updated");
         assert_eq!(show_layout.focused_pane_id, public_popup_id);
         assert_eq!(show_layout.panes.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn close_popup_emits_layout_updated_for_retained_scratch() {
+        let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let before = app.event_hub.current_sequence();
+
+        assert!(app.close_popup_pane());
+
+        let layout = app
+            .event_hub
+            .events_after(before)
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find_map(|envelope| match &envelope.data {
+                EventData::LayoutUpdated { layout } => Some(layout.clone()),
+                _ => None,
+            })
+            .expect("close_popup_pane should emit layout.updated for retained scratch");
+        assert_ne!(layout.focused_pane_id, public_popup_id);
+        assert!(layout
+            .panes
+            .iter()
+            .all(|pane| pane.pane_id != public_popup_id));
+    }
+
+    #[tokio::test]
+    async fn chrome_stash_paths_emit_layout_updated_via_pending_drain() {
+        let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let before = app.event_hub.current_sequence();
+
+        crate::app::input::open_settings_at(
+            &mut app.state,
+            crate::app::state::SettingsSection::Theme,
+        );
+        assert!(app.state.popup_pane.is_none());
+        assert!(app.state.pending_session_surface_layout_update);
+        app.drain_pending_session_surface_layout_update();
+
+        let layout = app
+            .event_hub
+            .events_after(before)
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find_map(|envelope| match &envelope.data {
+                EventData::LayoutUpdated { layout } => Some(layout.clone()),
+                _ => None,
+            })
+            .expect("chrome stash should emit layout.updated after drain");
+        assert_ne!(layout.focused_pane_id, public_popup_id);
+        assert!(layout
+            .panes
+            .iter()
+            .all(|pane| pane.pane_id != public_popup_id));
+        assert!(!app.state.pending_session_surface_layout_update);
+    }
+
+    #[tokio::test]
+    async fn api_pane_current_ignores_scratch_when_plugin_obscures() {
+        let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let tiled_pane_id = app.state.workspaces[0].focused_pane_id().expect("tiled focus");
+        let public_tiled_id = app
+            .public_pane_id(0, tiled_pane_id)
+            .expect("public tiled id");
+        let plugin_pane = app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+        app.state.ensure_test_terminals();
+        app.state.workspaces[0].tabs[0].layout.focus_pane(plugin_pane);
+        app.state.plugin_panes.insert(
+            plugin_pane,
+            crate::app::state::PluginPaneRecord {
+                plugin_id: "test.leap".into(),
+                entrypoint: "leap".into(),
+            },
+        );
+        let public_plugin_id = app
+            .public_pane_id(0, plugin_pane)
+            .expect("public plugin id");
+        assert!(app.state.retained_scratch_is_obscured_by_plugin_pane());
+
+        let response = app.handle_pane_current(
+            "req".into(),
+            crate::api::schema::PaneCurrentParams::default(),
+        );
+        let success: SuccessResponse =
+            serde_json::from_str(&response).expect("pane.current response");
+        let ResponseResult::PaneCurrent { pane } = success.result else {
+            panic!("expected pane current response: {response}");
+        };
+        assert_eq!(pane.pane_id, public_plugin_id);
+        assert_ne!(pane.pane_id, public_popup_id);
+        assert_ne!(pane.pane_id, public_tiled_id);
     }
 
     #[tokio::test]

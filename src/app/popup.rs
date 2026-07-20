@@ -30,6 +30,7 @@ impl App {
         let Some(popup) = self.state.popup_pane.take() else {
             return false;
         };
+        let was_retained_scratch = popup.retained_key.is_some();
         self.state
             .clear_copy_mode_for_removed_panes(std::iter::once(popup.pane_id));
         self.state
@@ -43,6 +44,9 @@ impl App {
             self.state.settle_terminal_mode_after_focus();
         } else {
             self.state.mode = Mode::Navigate;
+        }
+        if was_retained_scratch {
+            self.emit_active_session_surface_layout_updated();
         }
         self.render_dirty
             .store(true, std::sync::atomic::Ordering::Release);
@@ -354,6 +358,25 @@ impl App {
     }
 
     fn emit_active_session_surface_layout_updated(&mut self) {
+        self.state.pending_session_surface_layout_update = false;
+        let Some(ws_idx) = self.state.active else {
+            return;
+        };
+        let Some(tab_idx) = self
+            .state
+            .workspaces
+            .get(ws_idx)
+            .map(|workspace| workspace.active_tab_index())
+        else {
+            return;
+        };
+        self.emit_layout_updated_event(ws_idx, tab_idx);
+    }
+
+    pub(crate) fn drain_pending_session_surface_layout_update(&mut self) {
+        if !std::mem::take(&mut self.state.pending_session_surface_layout_update) {
+            return;
+        }
         let Some(ws_idx) = self.state.active else {
             return;
         };
