@@ -1881,38 +1881,6 @@ impl App {
         find_in_direction(source, direction.into(), &panes)
     }
 
-    pub(super) fn visible_retained_scratch_layout_snapshot(&self) -> Option<PaneLayoutSnapshot> {
-        let ws_idx = self.state.active?;
-        let workspace = self.state.workspaces.get(ws_idx)?;
-        let tab_idx = workspace.active_tab_index();
-        self.state.visible_retained_scratch()?;
-        let pane_id = self.public_visible_retained_scratch_id()?;
-        let (outer, inner) =
-            crate::ui::popup_pane_rects(&self.state, self.state.view.terminal_area)?;
-        // Tiled layout rects include the terminal's reserved right edge. Recreate that contract
-        // around the popup's actual PTY geometry so visual tools derive the same wrap width.
-        let pane_rect = ratatui::layout::Rect::new(
-            inner.x,
-            inner.y,
-            inner.width.saturating_add(1),
-            inner.height,
-        );
-
-        Some(PaneLayoutSnapshot {
-            workspace_id: self.public_workspace_id(ws_idx),
-            tab_id: self.public_tab_id(ws_idx, tab_idx)?,
-            zoomed: false,
-            area: outer.into(),
-            focused_pane_id: pane_id.clone(),
-            panes: vec![PaneLayoutPane {
-                pane_id,
-                focused: true,
-                rect: pane_rect.into(),
-            }],
-            splits: Vec::new(),
-        })
-    }
-
     pub(super) fn pane_layout_snapshot(
         &self,
         ws_idx: usize,
