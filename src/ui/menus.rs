@@ -35,17 +35,9 @@ pub(super) struct PrefixHint {
 }
 
 fn compact_key_label(combo: (crossterm::event::KeyCode, crossterm::event::KeyModifiers)) -> String {
+    // Preserve case-sensitive combos: g and shift+g are different actions.
+    // Do not title-case letters into ambiguous "G".
     crate::config::format_key_combo(combo)
-        .split('+')
-        .map(|part| {
-            let mut chars = part.chars();
-            let Some(first) = chars.next() else {
-                return String::new();
-            };
-            first.to_uppercase().chain(chars).collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("+")
 }
 
 pub(super) fn resolved_prefix_hints(app: &AppState) -> Vec<PrefixHint> {

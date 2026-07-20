@@ -1410,27 +1410,27 @@ prefix_hint_keys = ["f", "j", "space", "w", "p", "l"]
             hints,
             vec![
                 super::menus::PrefixHint {
-                    key: "F".into(),
+                    key: "f".into(),
                     description: "leap open".into(),
                 },
                 super::menus::PrefixHint {
-                    key: "J".into(),
+                    key: "j".into(),
                     description: "copy mode".into(),
                 },
                 super::menus::PrefixHint {
-                    key: "Space".into(),
+                    key: "space".into(),
                     description: "leap open".into(),
                 },
                 super::menus::PrefixHint {
-                    key: "W".into(),
+                    key: "w".into(),
                     description: "session navigator".into(),
                 },
                 super::menus::PrefixHint {
-                    key: "P".into(),
+                    key: "p".into(),
                     description: "floax toggle".into(),
                 },
                 super::menus::PrefixHint {
-                    key: "L".into(),
+                    key: "l".into(),
                     description: "next workspace".into(),
                 },
             ]
@@ -1450,12 +1450,12 @@ prefix_hint_keys = ["f", "j", "space", "w", "p", "l"]
 
         let row = buffer_row_text(terminal.backend().buffer(), app.view.terminal_area, 3);
         // Keys-only compact bar; descriptions live in prefix+? help.
-        assert!(row.contains("F"));
-        assert!(row.contains("J"));
-        assert!(row.contains("Space"));
-        assert!(row.contains("W"));
-        assert!(row.contains("P"));
-        assert!(row.contains("L"));
+        assert!(row.contains("f"));
+        assert!(row.contains("j"));
+        assert!(row.contains("space"));
+        assert!(row.contains("w"));
+        assert!(row.contains("p"));
+        assert!(row.contains("l"));
         assert!(!row.contains("leap open"));
         assert!(!row.contains("copy mode"));
         assert!(!row.contains("session navigator"));
@@ -1475,7 +1475,7 @@ prefix_hint_keys = ["f", "j", "space", "w", "p", "l"]
         let row = buffer_row_text(terminal.backend().buffer(), app.view.terminal_area, 1);
         assert_eq!(crate::ui::text::display_width(&row), 24);
         assert!(row.starts_with(" PREFIX  esc "));
-        assert!(row.contains("F"));
+        assert!(row.contains("f"));
         // Narrow terminals still clip safely without long descriptions.
         assert!(!row.contains("leap open"));
     }
