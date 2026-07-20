@@ -1630,8 +1630,16 @@ impl App {
                     let pressed_key_id = pressed_key_identity(source_id, &key);
                     match key.kind {
                         crossterm::event::KeyEventKind::Press => {
-                            if self.state.popup_pane.is_some() || self.state.mode == Mode::Terminal
+                            if self.popup_is_retained_scratch()
+                                && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix)
                             {
+                                self.hide_retained_scratch_for_chrome_mode();
+                            }
+                            let terminal_owned = self.state.mode == Mode::Terminal
+                                || (self.state.popup_pane.is_some()
+                                    && !(self.popup_is_retained_scratch()
+                                        && self.state.mode != Mode::Terminal));
+                            if terminal_owned {
                                 self.suppressed_repeat_keys.remove(&pressed_key_id);
                                 if let Some(target) =
                                     self.handle_terminal_key_headless_from(source_id, key)
@@ -1660,11 +1668,21 @@ impl App {
                                 {
                                     self.pressed_terminal_keys.remove(&pressed_key_id);
                                 }
-                            } else if (self.state.popup_pane.is_some()
-                                || self.state.mode == Mode::Terminal)
-                                && !self.suppressed_repeat_keys.contains(&pressed_key_id)
-                            {
-                                let _ = self.handle_terminal_key_headless_from(source_id, key);
+                            } else {
+                                if self.popup_is_retained_scratch()
+                                    && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix)
+                                {
+                                    self.hide_retained_scratch_for_chrome_mode();
+                                }
+                                let terminal_owned = self.state.mode == Mode::Terminal
+                                    || (self.state.popup_pane.is_some()
+                                        && !(self.popup_is_retained_scratch()
+                                            && self.state.mode != Mode::Terminal));
+                                if terminal_owned
+                                    && !self.suppressed_repeat_keys.contains(&pressed_key_id)
+                                {
+                                    let _ = self.handle_terminal_key_headless_from(source_id, key);
+                                }
                             }
                         }
                         crossterm::event::KeyEventKind::Release => {
@@ -5774,6 +5792,110 @@ last_pane = "prefix+tab"
         );
         assert!(tiled_rx.try_recv().is_err());
         assert!(app.state.popup_pane.is_none());
+    }
+
+    #[tokio::test]
+    async fn route_client_events_routes_prefix_actions_with_visible_retained_scratch() {
+        let mut app = test_app();
+        let mut workspace = Workspace::test_new("scratch");
+        let focused = workspace.focused_pane_id().unwrap();
+        let (tiled_runtime, mut tiled_rx) = TerminalRuntime::test_with_channel(80, 24);
+        workspace.tabs[0].runtimes.insert(focused, tiled_runtime);
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+
+        let (popup_runtime, mut popup_rx) = TerminalRuntime::test_with_channel(40, 12);
+        app.install_test_popup_runtime(popup_runtime);
+        let key = state::RetainedScratchKey {
+            workspace_id: app.state.workspaces[0].id.clone(),
+            plugin_id: "test.floax".into(),
+            action_id: "toggle".into(),
+        };
+        app.mark_test_popup_retained(key.clone(), Some(focused));
+
+        app.route_client_events(
+            vec![raw_key(
+                KeyCode::Char('b'),
+                KeyModifiers::CONTROL,
+                KeyEventKind::Press,
+            )],
+            true,
+        );
+        assert_eq!(app.state.mode, Mode::Prefix);
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+        assert!(app.state.popup_pane.is_some());
+
+        app.route_client_events(
+            vec![raw_key(
+                KeyCode::Char('?'),
+                KeyModifiers::NONE,
+                KeyEventKind::Press,
+            )],
+            true,
+        );
+
+        assert_eq!(app.state.mode, Mode::KeybindHelp);
+        assert!(app.state.popup_pane.is_none());
+        assert!(app.state.retained_scratches.contains_key(&key));
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn route_client_events_does_not_paste_into_retained_scratch_outside_terminal() {
+        let mut app = test_app();
+        let mut workspace = Workspace::test_new("scratch");
+        let focused = workspace.focused_pane_id().unwrap();
+        let (tiled_runtime, mut tiled_rx) = TerminalRuntime::test_with_channel(80, 24);
+        workspace.tabs[0].runtimes.insert(focused, tiled_runtime);
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+
+        let (popup_runtime, mut popup_rx) = TerminalRuntime::test_with_channel(40, 12);
+        app.install_test_popup_runtime(popup_runtime);
+        app.mark_test_popup_retained(
+            state::RetainedScratchKey {
+                workspace_id: app.state.workspaces[0].id.clone(),
+                plugin_id: "test.floax".into(),
+                action_id: "toggle".into(),
+            },
+            Some(focused),
+        );
+
+        app.route_client_events(
+            vec![raw_key(
+                KeyCode::Char('b'),
+                KeyModifiers::CONTROL,
+                KeyEventKind::Press,
+            )],
+            true,
+        );
+        assert_eq!(app.state.mode, Mode::Prefix);
+
+        app.route_client_events(
+            vec![crate::raw_input::RawInputEvent::Paste("no-scratch".into())],
+            true,
+        );
+
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+        assert_eq!(app.state.mode, Mode::Prefix);
+        assert!(app.state.popup_pane.is_some());
+
+        app.state.mode = Mode::Settings;
+        app.route_client_events(
+            vec![crate::raw_input::RawInputEvent::Paste("chrome-ui".into())],
+            true,
+        );
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+        assert!(app.state.popup_pane.is_none());
+        assert_eq!(app.state.mode, Mode::Settings);
     }
 
     #[tokio::test]

@@ -2200,6 +2200,7 @@ impl AppState {
 
     pub(crate) fn confirm_implicit_worktree_group_close(&mut self, ws_idx: usize) -> bool {
         if self.confirm_close && self.workspace_close_would_close_worktree_group(ws_idx) {
+            let _ = self.stash_visible_retained_scratch(true);
             self.selected = ws_idx;
             self.mode = Mode::ConfirmClose;
             true
@@ -6189,6 +6190,52 @@ mod tests {
         assert_eq!(state.mode, Mode::ConfirmClose);
         assert_eq!(state.selected, 0);
         assert_eq!(state.workspaces.len(), 2);
+    }
+
+    #[test]
+    fn confirm_implicit_worktree_group_close_stashes_visible_retained_scratch() {
+        let mut state = app_with_workspaces(&["parent", "child"]);
+        mark_parent_worktree(&mut state, 0);
+        mark_linked_worktree(&mut state, 1);
+        state.confirm_close = true;
+        state.active = Some(0);
+        state.selected = 0;
+
+        let pane_id = PaneId::alloc();
+        let terminal_id = crate::terminal::TerminalId::alloc();
+        state.terminals.insert(
+            terminal_id.clone(),
+            crate::terminal::TerminalState::new(
+                terminal_id.clone(),
+                std::path::PathBuf::from("/scratch"),
+            ),
+        );
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id: state.workspaces[0].id.clone(),
+            plugin_id: "test.floax".into(),
+            action_id: "toggle".into(),
+        };
+        state.popup_pane = Some(crate::app::state::PopupPaneState {
+            pane_id,
+            terminal_id: terminal_id.clone(),
+            width: None,
+            height: None,
+            retained_key: Some(key.clone()),
+            return_focus: state.workspaces[0].focused_pane_id(),
+        });
+
+        assert!(state.confirm_implicit_worktree_group_close(0));
+
+        assert_eq!(state.mode, Mode::ConfirmClose);
+        assert_eq!(state.selected, 0);
+        assert!(state.popup_pane.is_none());
+        assert_eq!(
+            state
+                .retained_scratches
+                .get(&key)
+                .map(|scratch| &scratch.terminal_id),
+            Some(&terminal_id)
+        );
     }
 
     #[test]

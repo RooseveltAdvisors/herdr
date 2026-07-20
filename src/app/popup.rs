@@ -155,6 +155,10 @@ impl App {
         if self.state.popup_pane.is_none() {
             return false;
         }
+        // One-shot popups always consume paste. Retained scratches only in Terminal.
+        if self.popup_is_retained_scratch() && self.state.mode != Mode::Terminal {
+            return false;
+        }
         let Some(runtime) = self.popup_runtime() else {
             self.close_popup_pane();
             return true;
