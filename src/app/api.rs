@@ -183,6 +183,9 @@ impl App {
                 self.close_popup_pane();
                 return;
             }
+            if self.clear_hidden_retained_scratch_for_pane(*pane_id) {
+                return;
+            }
             let previous_toast = self.state.toast.clone();
             if let Some(update) = self.state.publish_pane_process_exit_if_agent(*pane_id) {
                 self.sync_full_lifecycle_authority_detection_pauses();
@@ -1151,6 +1154,9 @@ impl App {
             }
             Method::PluginActionInvoke(params) => {
                 return self.handle_plugin_action_invoke(request.id, params);
+            }
+            Method::PluginScratchToggle(params) => {
+                return self.handle_plugin_scratch_toggle(request.id, params);
             }
             Method::PluginLogList(params) => {
                 return self.handle_plugin_log_list(request.id, params);

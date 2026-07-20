@@ -53,12 +53,30 @@ fn pane_graphics_data_fingerprint(data: &[u8]) -> u64 {
     hasher.finish()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct RetainedScratchKey {
+    pub workspace_id: String,
+    pub plugin_id: String,
+    pub action_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RetainedScratchState {
+    pub pane_id: PaneId,
+    pub terminal_id: crate::terminal::TerminalId,
+    pub width: Option<crate::popup_size::PopupSize>,
+    pub height: Option<crate::popup_size::PopupSize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PopupPaneState {
     pub pane_id: PaneId,
     pub terminal_id: crate::terminal::TerminalId,
     pub width: Option<crate::popup_size::PopupSize>,
     pub height: Option<crate::popup_size::PopupSize>,
+    /// Present only for a retained scratch; legacy one-shot popups keep this `None`.
+    pub retained_key: Option<RetainedScratchKey>,
+    pub return_focus: Option<PaneId>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1602,6 +1620,9 @@ pub struct AppState {
     pub(crate) pane_graphics_revision: u64,
     /// Session-modal terminal popup. This is intentionally outside workspace layouts.
     pub(crate) popup_pane: Option<PopupPaneState>,
+    /// Hidden workspace-local scratch shells. A visible scratch lives in `popup_pane`.
+    pub(crate) retained_scratches:
+        std::collections::HashMap<RetainedScratchKey, RetainedScratchState>,
     /// Recent plugin action/event command executions.
     pub(crate) plugin_command_logs: Vec<crate::api::schema::PluginCommandLogInfo>,
     pub(crate) next_plugin_command_log_id: u64,
@@ -1969,6 +1990,7 @@ impl AppState {
             pane_graphics_streams: std::collections::HashMap::new(),
             pane_graphics_revision: 0,
             popup_pane: None,
+            retained_scratches: std::collections::HashMap::new(),
             plugin_command_logs: Vec::new(),
             next_plugin_command_log_id: 1,
             plugin_commands_in_flight: 0,
@@ -2199,6 +2221,7 @@ impl AppState {
                 "pending agent notification",
             );
         }
+        let mut scratch_terminal_ids = std::collections::HashSet::new();
         if let Some(popup) = &self.popup_pane {
             assert!(
                 self.terminals.contains_key(&popup.terminal_id),
@@ -2210,6 +2233,48 @@ impl AppState {
                 !attached_terminal_ids.contains(&popup.terminal_id),
                 "popup terminal {} must not be attached to a tiled pane",
                 popup.terminal_id
+            );
+            if let Some(key) = &popup.retained_key {
+                assert!(
+                    workspace_ids.contains(&key.workspace_id),
+                    "visible retained scratch references missing workspace {}",
+                    key.workspace_id
+                );
+                assert_eq!(
+                    self.active
+                        .and_then(|idx| self.workspaces.get(idx))
+                        .map(|ws| &ws.id),
+                    Some(&key.workspace_id),
+                    "visible retained scratch must belong to the active workspace"
+                );
+                assert!(
+                    scratch_terminal_ids.insert(popup.terminal_id.clone()),
+                    "duplicate retained scratch terminal {}",
+                    popup.terminal_id
+                );
+            }
+        }
+        for (key, scratch) in &self.retained_scratches {
+            assert!(
+                workspace_ids.contains(&key.workspace_id),
+                "hidden retained scratch references missing workspace {}",
+                key.workspace_id
+            );
+            assert!(
+                self.terminals.contains_key(&scratch.terminal_id),
+                "hidden retained scratch {:?} references missing terminal {}",
+                scratch.pane_id,
+                scratch.terminal_id
+            );
+            assert!(
+                !attached_terminal_ids.contains(&scratch.terminal_id),
+                "hidden retained scratch terminal {} must not be attached to a tiled pane",
+                scratch.terminal_id
+            );
+            assert!(
+                scratch_terminal_ids.insert(scratch.terminal_id.clone()),
+                "duplicate retained scratch terminal {}",
+                scratch.terminal_id
             );
         }
         for &pane_id in self.plugin_panes.keys() {

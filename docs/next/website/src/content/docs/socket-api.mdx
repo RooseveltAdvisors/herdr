@@ -109,7 +109,7 @@ Raw socket method names use dot notation:
 | Agent | `agent.list`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.rename`, `agent.focus`, `agent.start`, `agent.view.set`, `agent.view.clear` |
 | Events | `events.subscribe`, `events.wait` |
 | Integrations | `integration.install`, `integration.uninstall` |
-| Plugins | `plugin.link`, `plugin.list`, `plugin.unlink`, `plugin.enable`, `plugin.disable`, `plugin.action.list`, `plugin.action.invoke`, `plugin.log.list`, `plugin.pane.open`, `plugin.pane.focus`, `plugin.pane.close` |
+| Plugins | `plugin.link`, `plugin.list`, `plugin.unlink`, `plugin.enable`, `plugin.disable`, `plugin.action.list`, `plugin.action.invoke`, `plugin.scratch.toggle`, `plugin.log.list`, `plugin.pane.open`, `plugin.pane.focus`, `plugin.pane.close` |
 
 `agent.wait` is server-owned and event-driven. It pins the resolved pane occupant so a replacement cannot satisfy the wait. `agent.prompt` accepts an optional `wait` object with `until` and `timeout_ms`; this submits the prompt and starts the wait in one request, avoiding a race between separate calls.
 
@@ -588,6 +588,21 @@ Herdr injects `HERDR_SOCKET_PATH`, `HERDR_BIN_PATH`, `HERDR_ENV=1`,
 commands also receive `HERDR_PLUGIN_ACTION_ID`; event hooks receive
 `HERDR_PLUGIN_EVENT` and `HERDR_PLUGIN_EVENT_JSON`; pane commands receive
 `HERDR_PLUGIN_ENTRYPOINT_ID`.
+
+Toggle an action-owned workspace-local scratch shell:
+
+```json
+{"id":"req_scratch","method":"plugin.scratch.toggle","params":{"plugin_id":"example.floax","action_id":"toggle","workspace_id":"w1","width":"80%","height":"80%"}}
+```
+
+The installed action must be enabled, platform-compatible, and declare
+`retained_scratch = true`. The request workspace must be active. The result
+reports `state` (`visible` or `hidden`) and whether Herdr created a new shell.
+First creation captures the focused pane cwd; hiding preserves the shell PTY,
+cwd, jobs, screen, and scrollback. A workspace switch auto-hides the scratch,
+and shell exit clears it. Geometry is resolved against the current terminal on
+every show. Existing one-shot plugin popups and `popup.close` semantics are
+unchanged.
 
 List recent action and event command logs:
 

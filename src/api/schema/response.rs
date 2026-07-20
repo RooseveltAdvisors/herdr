@@ -13,7 +13,7 @@ use super::panes::{
 };
 use super::plugins::{
     InstalledPluginInfo, PluginActionInfo, PluginCommandLogInfo, PluginInvocationContext,
-    PluginPaneInfo,
+    PluginPaneInfo, RetainedScratchVisibility,
 };
 use super::server::ServerCapabilities;
 use super::session::SessionSnapshot;
@@ -235,6 +235,13 @@ pub enum ResponseResult {
         action: PluginActionInfo,
         context: PluginInvocationContext,
         log: PluginCommandLogInfo,
+    },
+    PluginScratchToggled {
+        plugin_id: String,
+        action_id: String,
+        workspace_id: String,
+        state: RetainedScratchVisibility,
+        created: bool,
     },
     PluginLogList {
         logs: Vec<PluginCommandLogInfo>,

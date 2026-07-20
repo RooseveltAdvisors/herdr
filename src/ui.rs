@@ -1350,6 +1350,7 @@ copy_mode = "prefix+j"
 focus_pane_down = ""
 goto = "prefix+w"
 workspace_picker = ""
+next_workspace = "prefix+l"
 
 [[keys.command]]
 key = "prefix+f"
@@ -1363,8 +1364,14 @@ type = "plugin_action"
 command = "example.plugin.open"
 description = "leap open"
 
+[[keys.command]]
+key = "prefix+p"
+type = "plugin_action"
+command = "example.floax.toggle"
+description = "floax toggle"
+
 [ui]
-prefix_hint_keys = ["f", "j", "space", "w"]
+prefix_hint_keys = ["f", "j", "space", "w", "p", "l"]
 "#,
         )
         .expect("config parses");
@@ -1418,12 +1425,20 @@ prefix_hint_keys = ["f", "j", "space", "w"]
                     key: "W".into(),
                     description: "session navigator".into(),
                 },
+                super::menus::PrefixHint {
+                    key: "P".into(),
+                    description: "floax toggle".into(),
+                },
+                super::menus::PrefixHint {
+                    key: "L".into(),
+                    description: "next workspace".into(),
+                },
             ]
         );
     }
 
     #[test]
-    fn prefix_mode_renders_configured_f_j_space_w_hints() {
+    fn prefix_mode_renders_configured_f_j_space_w_p_l_hints() {
         let mut app = app_with_prefix_hints();
         app.view.terminal_area = ratatui::layout::Rect::new(0, 0, 140, 4);
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 4))
@@ -1438,6 +1453,8 @@ prefix_hint_keys = ["f", "j", "space", "w"]
         assert!(row.contains("J copy mode"));
         assert!(row.contains("Space leap open"));
         assert!(row.contains("W session navigator"));
+        assert!(row.contains("P floax toggle"));
+        assert!(row.contains("L next workspace"));
     }
 
     #[test]

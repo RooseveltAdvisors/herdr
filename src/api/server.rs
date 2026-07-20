@@ -434,6 +434,7 @@ fn api_method_name(method: &Method) -> &'static str {
         Method::PluginDisable(_) => "plugin.disable",
         Method::PluginActionList(_) => "plugin.action.list",
         Method::PluginActionInvoke(_) => "plugin.action.invoke",
+        Method::PluginScratchToggle(_) => "plugin.scratch.toggle",
         Method::PluginLogList(_) => "plugin.log.list",
         Method::PluginPaneOpen(_) => "plugin.pane.open",
         Method::PluginPaneFocus(_) => "plugin.pane.focus",

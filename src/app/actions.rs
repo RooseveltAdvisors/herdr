@@ -1108,8 +1108,37 @@ impl AppState {
             .is_some_and(|tab_idx| tab_idx == self.workspaces[ws_idx].active_tab)
     }
 
+    fn hide_retained_scratch_before_workspace_switch(&mut self, target_workspace_id: &str) {
+        let should_hide = self
+            .popup_pane
+            .as_ref()
+            .and_then(|popup| popup.retained_key.as_ref())
+            .is_some_and(|key| key.workspace_id != target_workspace_id);
+        if !should_hide {
+            return;
+        }
+        let Some(popup) = self.popup_pane.take() else {
+            return;
+        };
+        let Some(key) = popup.retained_key else {
+            self.popup_pane = Some(popup);
+            return;
+        };
+        self.retained_scratches.insert(
+            key,
+            crate::app::state::RetainedScratchState {
+                pane_id: popup.pane_id,
+                terminal_id: popup.terminal_id,
+                width: popup.width,
+                height: popup.height,
+            },
+        );
+    }
+
     pub fn switch_workspace(&mut self, idx: usize) {
         if idx < self.workspaces.len() {
+            let target_workspace_id = self.workspaces[idx].id.clone();
+            self.hide_retained_scratch_before_workspace_switch(&target_workspace_id);
             let previous_focus = self.current_pane_focus_target();
             self.active = Some(idx);
             self.selected = idx;
@@ -1143,11 +1172,12 @@ impl AppState {
             return false;
         }
 
+        let workspace_id = self.workspaces[ws_idx].id.clone();
+        self.hide_retained_scratch_before_workspace_switch(&workspace_id);
         let previous_focus = self.current_pane_focus_target();
         let workspace_changed = self.active != Some(ws_idx);
         self.active = Some(ws_idx);
         self.selected = ws_idx;
-        let workspace_id = self.workspaces[ws_idx].id.clone();
         if workspace_changed {
             crate::logging::workspace_focused(&workspace_id);
         }
@@ -1730,6 +1760,67 @@ impl AppState {
         }
     }
 
+    fn queue_retained_scratch_shutdown(&mut self, terminal_id: crate::terminal::TerminalId) {
+        self.direct_attach_resize_locks.remove(&terminal_id);
+        self.terminals.remove(&terminal_id);
+        if !self.terminal_runtime_shutdowns.contains(&terminal_id) {
+            self.terminal_runtime_shutdowns.push(terminal_id);
+        }
+    }
+
+    fn remove_retained_scratches_for_workspaces(
+        &mut self,
+        workspace_ids: &std::collections::HashSet<String>,
+    ) {
+        let visible_matches = self
+            .popup_pane
+            .as_ref()
+            .and_then(|popup| popup.retained_key.as_ref())
+            .is_some_and(|key| workspace_ids.contains(&key.workspace_id));
+        if visible_matches {
+            if let Some(popup) = self.popup_pane.take() {
+                self.queue_retained_scratch_shutdown(popup.terminal_id);
+            }
+        }
+
+        let keys = self
+            .retained_scratches
+            .keys()
+            .filter(|key| workspace_ids.contains(&key.workspace_id))
+            .cloned()
+            .collect::<Vec<_>>();
+        for key in keys {
+            if let Some(scratch) = self.retained_scratches.remove(&key) {
+                self.queue_retained_scratch_shutdown(scratch.terminal_id);
+            }
+        }
+    }
+
+    pub(crate) fn remove_retained_scratches_for_plugin(&mut self, plugin_id: &str) {
+        let visible_matches = self
+            .popup_pane
+            .as_ref()
+            .and_then(|popup| popup.retained_key.as_ref())
+            .is_some_and(|key| key.plugin_id == plugin_id);
+        if visible_matches {
+            if let Some(popup) = self.popup_pane.take() {
+                self.queue_retained_scratch_shutdown(popup.terminal_id);
+            }
+        }
+
+        let keys = self
+            .retained_scratches
+            .keys()
+            .filter(|key| key.plugin_id == plugin_id)
+            .cloned()
+            .collect::<Vec<_>>();
+        for key in keys {
+            if let Some(scratch) = self.retained_scratches.remove(&key) {
+                self.queue_retained_scratch_shutdown(scratch.terminal_id);
+            }
+        }
+    }
+
     pub fn close_selected_workspace(&mut self) {
         if self.workspaces.is_empty() {
             return;
@@ -1758,17 +1849,20 @@ impl AppState {
 
         let mut terminal_ids = Vec::new();
         let mut pane_ids = Vec::new();
+        let mut workspace_ids = std::collections::HashSet::new();
         for idx in &close_indices {
             terminal_ids.extend(self.terminal_ids_for_workspace(*idx));
             pane_ids.extend(self.pane_ids_for_workspace(*idx));
             if let Some(workspace_id) = self.workspaces.get(*idx).map(|ws| ws.id.clone()) {
                 crate::logging::workspace_closed(&workspace_id);
+                workspace_ids.insert(workspace_id);
             }
         }
         let active_workspace_id = self
             .active
             .and_then(|idx| self.workspaces.get(idx))
             .map(|ws| ws.id.clone());
+        self.remove_retained_scratches_for_workspaces(&workspace_ids);
         self.remove_plugin_pane_records(pane_ids);
         for idx in close_indices.iter().rev() {
             self.workspaces.remove(*idx);

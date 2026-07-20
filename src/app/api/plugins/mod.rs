@@ -9,8 +9,8 @@ use crate::api::schema::{
     InstalledPluginInfo, PluginActionInfo, PluginActionInvokeParams, PluginActionListParams,
     PluginLinkParams, PluginListParams, PluginLogListParams, PluginManifestAction,
     PluginManifestLinkHandler, PluginPaneCloseParams, PluginPaneFocusParams, PluginPaneInfo,
-    PluginPaneOpenParams, PluginPanePlacement, PluginSetEnabledParams, PluginUnlinkParams,
-    ResponseResult,
+    PluginPaneOpenParams, PluginPanePlacement, PluginScratchToggleParams, PluginSetEnabledParams,
+    PluginUnlinkParams, ResponseResult, RetainedScratchVisibility,
 };
 use crate::app::App;
 pub(super) use manifest::normalize_plugin_id;
@@ -131,6 +131,7 @@ impl App {
                 .plugin_panes
                 .retain(|_, record| record.plugin_id != plugin_id);
             self.clear_agent_view_for_source(&format!("plugin:{plugin_id}"));
+            self.state.remove_retained_scratches_for_plugin(&plugin_id);
         }
         encode_success(id, ResponseResult::PluginUnlinked { plugin_id, removed })
     }
@@ -172,6 +173,127 @@ impl App {
             .collect::<Vec<_>>();
         actions.sort_by_key(|action| action.qualified_id());
         encode_success(id, ResponseResult::PluginActionList { actions })
+    }
+
+    pub(super) fn handle_plugin_scratch_toggle(
+        &mut self,
+        id: String,
+        params: PluginScratchToggleParams,
+    ) -> String {
+        let (plugin, action) =
+            match self.find_plugin_action(Some(&params.plugin_id), &params.action_id) {
+                Ok(pair) => pair,
+                Err((code, message)) => return encode_error(id, code, message),
+            };
+        if !plugin.enabled {
+            return encode_error(
+                id,
+                "plugin_disabled",
+                format!("plugin {} is disabled", plugin.plugin_id),
+            );
+        }
+        if !action.retained_scratch {
+            return encode_error(
+                id,
+                "permission_denied",
+                format!(
+                    "plugin action '{}' does not declare retained_scratch = true",
+                    action.qualified_id()
+                ),
+            );
+        }
+        if let Err((code, message)) =
+            ensure_platform_supported(&action.platforms, &action.qualified_id())
+        {
+            return encode_error(id, code, message);
+        }
+        let Some(ws_idx) = self.parse_workspace_id(&params.workspace_id) else {
+            return encode_error(id, "workspace_not_found", "workspace not found");
+        };
+        if self.state.active != Some(ws_idx) {
+            return encode_error(
+                id,
+                "workspace_not_active",
+                "retained scratch can only toggle in its active workspace",
+            );
+        }
+        let Some(workspace) = self.state.workspaces.get(ws_idx) else {
+            return encode_error(id, "workspace_not_found", "workspace not found");
+        };
+        if workspace.focused_pane_id().is_none() {
+            return encode_error(id, "no_active_pane", "active workspace has no focused pane");
+        }
+
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id: workspace.id.clone(),
+            plugin_id: plugin.plugin_id.clone(),
+            action_id: action.action_id.clone(),
+        };
+        let geometry = crate::app::popup::PopupGeometry {
+            width: Some(
+                params
+                    .width
+                    .unwrap_or(crate::popup_size::PopupSize::Percent(80)),
+            ),
+            height: Some(
+                params
+                    .height
+                    .unwrap_or(crate::popup_size::PopupSize::Percent(80)),
+            ),
+        };
+
+        if self
+            .state
+            .popup_pane
+            .as_ref()
+            .is_some_and(|popup| popup.retained_key.as_ref() == Some(&key))
+        {
+            self.hide_retained_scratch();
+            return encode_success(
+                id,
+                ResponseResult::PluginScratchToggled {
+                    plugin_id: key.plugin_id,
+                    action_id: key.action_id,
+                    workspace_id: key.workspace_id,
+                    state: RetainedScratchVisibility::Hidden,
+                    created: false,
+                },
+            );
+        }
+        if self.state.popup_pane.is_some() {
+            return encode_error(id, "popup_busy", "another popup is already open");
+        }
+        if self.state.mode != crate::app::Mode::Terminal {
+            return encode_error(
+                id,
+                "ui_busy",
+                "retained scratch can only open from the normal workspace view",
+            );
+        }
+
+        let created = if self.show_retained_scratch(&key, geometry) {
+            false
+        } else {
+            if let Err(err) = self.spawn_retained_scratch_shell(key.clone(), geometry) {
+                return encode_error(id, "plugin_scratch_open_failed", err.to_string());
+            }
+            true
+        };
+        if let Some(popup) = self.state.popup_pane.as_ref() {
+            if let Some(terminal) = self.state.terminals.get_mut(&popup.terminal_id) {
+                terminal.set_manual_label(action.title);
+            }
+        }
+        encode_success(
+            id,
+            ResponseResult::PluginScratchToggled {
+                plugin_id: key.plugin_id,
+                action_id: key.action_id,
+                workspace_id: key.workspace_id,
+                state: RetainedScratchVisibility::Visible,
+                created,
+            },
+        )
     }
 
     pub(super) fn handle_plugin_action_invoke(
@@ -643,6 +765,7 @@ impl App {
         };
         if !enabled {
             self.clear_agent_view_for_source(&format!("plugin:{plugin_id}"));
+            self.state.remove_retained_scratches_for_plugin(&plugin_id);
         }
         if enabled {
             encode_success(id, ResponseResult::PluginEnabled { plugin })
@@ -692,6 +815,7 @@ fn manifest_action_info(
         title: action.title.clone(),
         description: action.description.clone(),
         contexts: action.contexts.clone(),
+        retained_scratch: action.retained_scratch,
         command: action.command.clone(),
         platforms: effective_platforms(&action.platforms, plugin_platforms).clone(),
     }
@@ -3580,6 +3704,103 @@ command = ["act"]
             invoke.contains("plugin_action_invoked"),
             "expected success for undeclared platforms: {invoke}"
         );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn retained_scratch_toggle_requires_explicit_action_permission() {
+        let mut app = test_app();
+        let root = unique_temp_path("plugin-scratch-permission");
+        write_manifest_content(
+            &root,
+            r#"
+id = "example.no-scratch"
+name = "No Scratch"
+version = "0.1.0"
+min_herdr_version = "0.7.4"
+platforms = ["linux", "macos", "windows"]
+
+[[actions]]
+id = "toggle"
+title = "Toggle"
+contexts = ["workspace"]
+command = ["noop"]
+"#,
+        );
+        link_manifest(&mut app, &root);
+
+        let response = app.handle_api_request(Request {
+            id: "toggle".into(),
+            method: Method::PluginScratchToggle(PluginScratchToggleParams {
+                plugin_id: "example.no-scratch".into(),
+                action_id: "toggle".into(),
+                workspace_id: "w1".into(),
+                width: None,
+                height: None,
+            }),
+        });
+        let response: crate::api::schema::ErrorResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(response.error.code, "permission_denied");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn authorized_retained_scratch_toggle_hides_only_matching_owner() {
+        let mut app = test_app();
+        app.state.workspaces = vec![crate::workspace::Workspace::test_new("scratch")];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = crate::app::Mode::Terminal;
+        let workspace_id = app.state.workspaces[0].id.clone();
+        let root = unique_temp_path("plugin-scratch-authorized");
+        write_manifest_content(
+            &root,
+            r#"
+id = "example.scratch"
+name = "Scratch"
+version = "0.1.0"
+min_herdr_version = "0.7.4"
+platforms = ["linux", "macos", "windows"]
+
+[[actions]]
+id = "toggle"
+title = "Floax"
+contexts = ["workspace"]
+retained_scratch = true
+command = ["noop"]
+"#,
+        );
+        link_manifest(&mut app, &root);
+        let (runtime, _input_rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        app.install_test_popup_runtime(runtime);
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id: workspace_id.clone(),
+            plugin_id: "example.scratch".into(),
+            action_id: "toggle".into(),
+        };
+        app.mark_test_popup_retained(key.clone(), None);
+
+        let response = app.handle_api_request(Request {
+            id: "toggle".into(),
+            method: Method::PluginScratchToggle(PluginScratchToggleParams {
+                plugin_id: key.plugin_id.clone(),
+                action_id: key.action_id.clone(),
+                workspace_id,
+                width: None,
+                height: None,
+            }),
+        });
+        let ResponseResult::PluginScratchToggled { state, created, .. } =
+            response_result(&response)
+        else {
+            panic!("expected scratch toggle: {response}");
+        };
+        assert_eq!(state, RetainedScratchVisibility::Hidden);
+        assert!(!created);
+        assert!(app.state.popup_pane.is_none());
+        assert!(app.state.retained_scratches.contains_key(&key));
 
         let _ = std::fs::remove_dir_all(root);
     }

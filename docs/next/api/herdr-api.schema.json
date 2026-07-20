@@ -3529,6 +3529,45 @@
           ],
           "type": "string"
         },
+        "PluginScratchToggleParams": {
+          "properties": {
+            "action_id": {
+              "type": "string"
+            },
+            "height": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/PopupSize"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "plugin_id": {
+              "type": "string"
+            },
+            "width": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/PopupSize"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "plugin_id",
+            "action_id",
+            "workspace_id"
+          ],
+          "type": "object"
+        },
         "PluginSetEnabledParams": {
           "properties": {
             "plugin_id": {
@@ -5817,6 +5856,22 @@
         {
           "properties": {
             "method": {
+              "const": "plugin.scratch.toggle",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PluginScratchToggleParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "plugin.log.list",
               "type": "string"
             },
@@ -8077,6 +8132,9 @@
             "plugin_id": {
               "type": "string"
             },
+            "retained_scratch": {
+              "type": "boolean"
+            },
             "title": {
               "type": "string"
             }
@@ -8308,6 +8366,10 @@
                 "array",
                 "null"
               ]
+            },
+            "retained_scratch": {
+              "description": "Permit this action to toggle its workspace-local retained scratch shell.",
+              "type": "boolean"
             },
             "title": {
               "type": "string"
@@ -9651,6 +9713,38 @@
             },
             {
               "properties": {
+                "action_id": {
+                  "type": "string"
+                },
+                "created": {
+                  "type": "boolean"
+                },
+                "plugin_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "$ref": "#/schemas/success_response/$defs/RetainedScratchVisibility"
+                },
+                "type": {
+                  "const": "plugin_scratch_toggled",
+                  "type": "string"
+                },
+                "workspace_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "plugin_id",
+                "action_id",
+                "workspace_id",
+                "state",
+                "created"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "logs": {
                   "items": {
                     "$ref": "#/schemas/success_response/$defs/PluginCommandLogInfo"
@@ -9752,6 +9846,13 @@
               "type": "object"
             }
           ]
+        },
+        "RetainedScratchVisibility": {
+          "enum": [
+            "visible",
+            "hidden"
+          ],
+          "type": "string"
         },
         "ServerCapabilities": {
           "properties": {

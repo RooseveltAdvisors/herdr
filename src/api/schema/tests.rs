@@ -936,6 +936,7 @@ fn plugin_link_list_unlink_round_trip() {
             title: "Bootstrap worktree".into(),
             description: None,
             contexts: vec![PluginActionContext::Workspace],
+            retained_scratch: false,
             platforms: None,
             command: vec!["bun".into(), "run".into(), "bootstrap.ts".into()],
         }],
@@ -1285,6 +1286,7 @@ fn plugin_action_list_and_invoke_round_trips() {
         title: "Assign Issue".into(),
         description: Some("Open the issue assignment UI".into()),
         contexts: vec![PluginActionContext::Workspace, PluginActionContext::Pane],
+        retained_scratch: false,
         command: vec!["assign".into(), "--issue".into()],
         platforms: Some(vec![PluginPlatform::Linux, PluginPlatform::Macos]),
     };
@@ -1324,6 +1326,25 @@ fn plugin_pane_open_request_round_trips() {
     assert_eq!(json["params"]["env"]["HERDR_ROLE"], "board");
     let restored: Request = serde_json::from_value(json).unwrap();
     assert_eq!(restored, request);
+}
+
+#[test]
+fn plugin_scratch_toggle_request_round_trips() {
+    let request = Request {
+        id: "scratch-toggle".into(),
+        method: Method::PluginScratchToggle(PluginScratchToggleParams {
+            plugin_id: "example.floax".into(),
+            action_id: "toggle".into(),
+            workspace_id: "w1".into(),
+            width: Some(crate::popup_size::PopupSize::Percent(80)),
+            height: Some(crate::popup_size::PopupSize::Percent(80)),
+        }),
+    };
+
+    let json = serde_json::to_value(&request).unwrap();
+    assert_eq!(json["method"], "plugin.scratch.toggle");
+    assert_eq!(json["params"]["width"], "80%");
+    assert_eq!(serde_json::from_value::<Request>(json).unwrap(), request);
 }
 
 #[test]

@@ -238,6 +238,10 @@ impl App {
         if self.state.popup_pane.is_none() {
             return PreparedPopupInput::NotOpen;
         }
+        if self.popup_is_retained_scratch() && self.state.is_prefix_key(key) {
+            self.state.mode = Mode::Prefix;
+            return PreparedPopupInput::Consumed;
+        }
         let Some(terminal_id) = self
             .state
             .popup_pane
@@ -527,6 +531,7 @@ mod tests {
                     title: "Open link".into(),
                     description: None,
                     contexts: Vec::new(),
+                    retained_scratch: false,
                     platforms: None,
                     command: vec!["sh".into(), "-c".into(), ":".into()],
                 }],
@@ -1525,6 +1530,45 @@ mod tests {
                 .map(|metrics| metrics.offset_from_bottom),
             Some(0)
         );
+    }
+
+    #[tokio::test]
+    async fn legacy_popup_still_forwards_the_herdr_prefix() {
+        let mut app = app_for_mouse_test();
+        let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        app.install_test_popup_runtime(runtime);
+
+        app.handle_terminal_key_headless(TerminalKey::new(
+            KeyCode::Char('b'),
+            KeyModifiers::CONTROL,
+        ));
+
+        assert_eq!(rx.try_recv().unwrap().as_ref(), b"\x02");
+        assert_eq!(app.state.mode, Mode::Terminal);
+    }
+
+    #[tokio::test]
+    async fn retained_scratch_intercepts_prefix_for_its_toggle_binding() {
+        let mut app = app_for_mouse_test();
+        let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        app.install_test_popup_runtime(runtime);
+        let workspace_id = "w1".to_string();
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id,
+                plugin_id: "test.floax".into(),
+                action_id: "toggle".into(),
+            },
+            None,
+        );
+
+        app.handle_terminal_key_headless(TerminalKey::new(
+            KeyCode::Char('b'),
+            KeyModifiers::CONTROL,
+        ));
+
+        assert!(rx.try_recv().is_err());
+        assert_eq!(app.state.mode, Mode::Prefix);
     }
 
     #[tokio::test]

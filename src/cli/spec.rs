@@ -837,6 +837,19 @@ fn plugin_command() -> Command {
                 ),
         )
         .subcommand(
+            Command::new("scratch")
+                .about("Manage permission-checked retained scratch shells")
+                .subcommand(
+                    Command::new("toggle")
+                        .about("Toggle the action-owned scratch in a workspace")
+                        .arg(option("plugin", "ID"))
+                        .arg(option("action", "ID"))
+                        .arg(option("workspace", "ID"))
+                        .arg(option("width", "SIZE"))
+                        .arg(option("height", "SIZE")),
+                ),
+        )
+        .subcommand(
             Command::new("log")
                 .about("Inspect plugin command logs")
                 .visible_alias("logs")

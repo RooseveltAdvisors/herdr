@@ -229,6 +229,8 @@ pub enum Method {
     PluginActionList(PluginActionListParams),
     #[serde(rename = "plugin.action.invoke")]
     PluginActionInvoke(PluginActionInvokeParams),
+    #[serde(rename = "plugin.scratch.toggle")]
+    PluginScratchToggle(PluginScratchToggleParams),
     #[serde(rename = "plugin.log.list")]
     PluginLogList(PluginLogListParams),
     #[serde(rename = "plugin.pane.open")]

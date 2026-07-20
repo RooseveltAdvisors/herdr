@@ -78,7 +78,9 @@ impl App {
         &mut self,
         key: TerminalKey,
     ) -> Option<super::TerminalInputTarget> {
-        if self.state.popup_pane.is_some() {
+        if self.state.popup_pane.is_some()
+            && !(self.popup_is_retained_scratch() && self.state.mode == Mode::Prefix)
+        {
             return self.handle_terminal_key(key).await;
         }
         let key_event = key.as_key_event();

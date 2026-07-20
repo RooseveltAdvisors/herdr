@@ -283,6 +283,39 @@ while Windows clients connect to a named pipe. CLI calls through
 [CLI reference](/docs/cli-reference/) for available commands and
 [socket API](/docs/socket-api/) for raw request shapes.
 
+## Retained scratch shells
+
+An action may request the narrow retained-scratch capability:
+
+```toml
+[[actions]]
+id = "toggle"
+title = "Toggle floating scratch"
+contexts = ["workspace"]
+retained_scratch = true
+command = ["sh", "toggle.sh"]
+```
+
+The action command can then use its injected plugin, action, and workspace
+identity without accepting arbitrary shell commands:
+
+```sh
+exec "$HERDR_BIN_PATH" plugin scratch toggle --width 80% --height 80%
+```
+
+Herdr validates that the installed, enabled action declared
+`retained_scratch = true`. Each `(workspace, plugin, action)` owns one
+interactive shell PTY. Toggle creates and shows it from the focused pane cwd,
+hides it without stopping the PTY, and later shows the same terminal state.
+Switching workspaces auto-hides the surface, shell exit clears the owner slot,
+and the next toggle starts a fresh shell. Only one popup surface may be visible
+session-wide. Retained scratches are runtime-only and are not restored after a
+Herdr restart.
+
+This capability is separate from `placement = "popup"`. Existing popup panes
+remain one-shot commands: `popup.close` stops them, and their prefix input is
+forwarded unchanged.
+
 ## Panes
 
 Manifest pane `placement` defaults to `overlay`, which opens a temporary zoomed

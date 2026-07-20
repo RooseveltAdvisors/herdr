@@ -435,6 +435,7 @@ Actions:
 ```bash
 herdr plugin action list [--plugin ID]
 herdr plugin action invoke <action_id> [--plugin ID]
+herdr plugin scratch toggle [--plugin ID] [--action ID] [--workspace ID] [--width SIZE] [--height SIZE]
 ```
 
 `plugin action invoke` starts the manifest command for an installed, enabled,
@@ -442,6 +443,12 @@ platform-compatible plugin action and prints the started command log record in
 the JSON response. Use the qualified action id (`plugin.id.action`) when more
 than one plugin uses the same action id. Local action ids cannot contain dots,
 so qualified ids remain unambiguous even when plugin ids contain dots.
+
+`plugin scratch toggle` creates, hides, or re-shows the calling action's
+workspace-local retained shell. Plugin actions normally omit identity flags:
+Herdr injects `HERDR_PLUGIN_ID`, `HERDR_PLUGIN_ACTION_ID`, and
+`HERDR_WORKSPACE_ID`. The action must declare `retained_scratch = true` in its
+manifest. Width and height accept cells or percentages and default to `80%`.
 
 Logs:
 
