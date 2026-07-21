@@ -260,7 +260,7 @@ pub(crate) fn handle_navigator_key(
                 -((state.navigator_body_rect().height / 2).max(1) as isize),
             ),
         KeyCode::Char(' ') => state.toggle_selected_navigator_workspace_from(terminal_runtimes),
-        KeyCode::Home => {
+        KeyCode::Home | KeyCode::Char('g') => {
             state.navigator.selected = 0;
             state.ensure_navigator_selection_visible_from(terminal_runtimes);
         }
@@ -1925,6 +1925,53 @@ mod tests {
         );
 
         assert_eq!(state.mode, Mode::Terminal);
+    }
+
+    #[test]
+    fn navigator_jump_to_top_with_g_and_home() {
+        let mut state = state_with_workspaces(&["alpha", "beta", "gamma"]);
+        let terminal_runtimes = crate::terminal::TerminalRuntimeRegistry::new();
+        state.mode = Mode::Navigator;
+
+        // Position selection at bottom
+        let last = state
+            .navigator_rows_from(&terminal_runtimes)
+            .len()
+            .saturating_sub(1);
+        state.navigator.selected = last;
+        assert!(last > 0, "need multiple entries for this test");
+
+        // 'g' should jump to top (new behavior)
+        handle_navigator_key(
+            &mut state,
+            &terminal_runtimes,
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::empty()),
+        );
+        assert_eq!(state.navigator.selected, 0, "'g' should jump to top");
+
+        // Move back to bottom with 'G' (existing behavior, comparator)
+        handle_navigator_key(
+            &mut state,
+            &terminal_runtimes,
+            KeyEvent::new(KeyCode::Char('G'), KeyModifiers::empty()),
+        );
+        assert_eq!(state.navigator.selected, last, "'G' should jump to bottom");
+
+        // Home also jumps to top (existing behavior, comparator)
+        handle_navigator_key(
+            &mut state,
+            &terminal_runtimes,
+            KeyEvent::new(KeyCode::Home, KeyModifiers::empty()),
+        );
+        assert_eq!(state.navigator.selected, 0, "Home should jump to top");
+
+        // End also jumps to bottom (existing behavior, comparator)
+        handle_navigator_key(
+            &mut state,
+            &terminal_runtimes,
+            KeyEvent::new(KeyCode::End, KeyModifiers::empty()),
+        );
+        assert_eq!(state.navigator.selected, last, "End should jump to bottom");
     }
 
     #[test]
