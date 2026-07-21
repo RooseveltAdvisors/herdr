@@ -331,6 +331,17 @@ impl App {
                 && !matches!(self.state.mode, Mode::Terminal | Mode::Prefix | Mode::Copy)
             {
                 self.hide_retained_scratch_for_chrome_mode();
+            } else if self.retained_scratch_copy_mode_selection_start(mouse) {
+                // Leave copy mode in place (no scroll restore) so the drag selects the
+                // visible text exactly like a mouse gesture on a tiled pane. Follow-up
+                // Drag/Up events run in Terminal mode through the normal popup path.
+                self.state.copy_mode = None;
+                self.state.mode = Mode::Terminal;
+                self.handle_popup_mouse(mouse);
+                self.forward_requested_clipboard_write();
+                self.sync_selection_autoscroll_deadline();
+                self.drain_pending_session_surface_layout_update();
+                return;
             } else if self.retained_scratch_ui_mode_consumes_mouse(mouse) {
                 return;
             } else if !(self.popup_is_retained_scratch()
@@ -492,6 +503,40 @@ impl App {
         !self
             .state
             .on_retained_scratch_ui_chrome(mouse.column, mouse.row)
+    }
+
+    /// A left-button press inside a copy-mode retained scratch begins a host text
+    /// selection, mirroring a tiled pane where a mouse gesture leaves copy mode and
+    /// drag-selects the visible text. Without this, copy-mode mouse gestures on a
+    /// scratch are swallowed and never select or copy.
+    fn retained_scratch_copy_mode_selection_start(&self, mouse: MouseEvent) -> bool {
+        if self.state.mode != Mode::Copy || !self.popup_is_retained_scratch() {
+            return false;
+        }
+        if !matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            return false;
+        }
+        let Some(popup) = self.state.visible_retained_scratch() else {
+            return false;
+        };
+        if self.state.copy_mode.as_ref().map(|copy_mode| copy_mode.pane_id) != Some(popup.pane_id) {
+            return false;
+        }
+        if self
+            .state
+            .on_retained_scratch_ui_chrome(mouse.column, mouse.row)
+        {
+            return false;
+        }
+        let Some((_outer, inner)) =
+            crate::ui::popup_pane_rects(&self.state, self.state.view.terminal_area)
+        else {
+            return false;
+        };
+        mouse.column >= inner.x
+            && mouse.column < inner.x.saturating_add(inner.width)
+            && mouse.row >= inner.y
+            && mouse.row < inner.y.saturating_add(inner.height)
     }
 
     fn handle_popup_mouse(&mut self, mouse: MouseEvent) {

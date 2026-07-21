@@ -6134,6 +6134,112 @@ last_pane = "prefix+tab"
         assert_eq!(app.state.mode, Mode::Settings);
     }
 
+    /// Drains queued app events (mode-change side effects such as `PrefixInputSource`)
+    /// until the clipboard-write request is found, returning its bytes.
+    fn next_clipboard_request_bytes(app: &mut App) -> Vec<u8> {
+        loop {
+            match app.event_rx.try_recv() {
+                Ok(crate::events::AppEvent::ClipboardWrite { content }) => return content,
+                Ok(_) => continue,
+                Err(err) => panic!("expected clipboard request, channel empty: {err:?}"),
+            }
+        }
+    }
+
+    /// Regression: mouse drag selection inside a copy-mode Floax scratch must select
+    /// and copy the visible text, exactly like a mouse gesture on a tiled pane. Before
+    /// the fix the gesture was swallowed and never selected or copied.
+    #[tokio::test]
+    async fn copy_mode_mouse_drag_selects_and_copies_on_floax_scratch() {
+        let (mut app, _tiled, popup_id, inner, mut tiled_rx, mut popup_rx) =
+            app_with_popup_screen(b"floax copy mode mouse", true);
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state.copy_mode.as_ref().map(|cm| cm.pane_id),
+            Some(popup_id)
+        );
+
+        for event in [
+            mouse_event(MouseEventKind::Down(MouseButton::Left), inner.x, inner.y),
+            mouse_event(MouseEventKind::Drag(MouseButton::Left), inner.x + 4, inner.y),
+            mouse_event(MouseEventKind::Up(MouseButton::Left), inner.x + 4, inner.y),
+        ] {
+            app.route_client_events(vec![crate::raw_input::RawInputEvent::Mouse(event)], true);
+        }
+
+        assert_eq!(next_clipboard_request_bytes(&mut app), b"floax");
+        // The scratch drops back to Terminal mode, mirroring a tiled-pane mouse gesture.
+        assert_eq!(app.state.mode, Mode::Terminal);
+        assert!(app.state.copy_mode.is_none());
+        assert!(app.state.selection.is_none());
+        assert_eq!(
+            app.state.popup_pane.as_ref().map(|popup| popup.pane_id),
+            Some(popup_id)
+        );
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+    }
+
+    /// Regression: a copy-mode mouse drag that leaves the scratch bounds must never
+    /// leak the gesture to the covered tiled pane.
+    #[tokio::test]
+    async fn copy_mode_mouse_drag_outside_floax_never_hits_covered_pane() {
+        let (mut app, _tiled, _popup_id, inner, mut tiled_rx, mut popup_rx) =
+            app_with_popup_screen(b"floax copy mode mouse", true);
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+        assert_eq!(app.state.mode, Mode::Copy);
+        let covered_column = inner.x.saturating_sub(2);
+        let covered_row = inner.y.saturating_sub(2);
+
+        for event in [
+            mouse_event(MouseEventKind::Down(MouseButton::Left), inner.x + 1, inner.y),
+            mouse_event(MouseEventKind::Drag(MouseButton::Left), covered_column, covered_row),
+            mouse_event(MouseEventKind::Up(MouseButton::Left), covered_column, covered_row),
+        ] {
+            app.route_client_events(vec![crate::raw_input::RawInputEvent::Mouse(event)], true);
+        }
+
+        // Drag clamps to the scratch's left/top edge (cols 0..1 of the visible line);
+        // the covered pane and the popup shell must never see the gesture.
+        assert_eq!(next_clipboard_request_bytes(&mut app), b"fl");
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+    }
+
+    /// Regression: keyboard copy mode on a Floax scratch, proven end to end through the
+    /// real async key-routing path (enter, Home, visual select, motion, yank).
+    #[tokio::test]
+    async fn keyboard_copy_mode_yanks_via_async_key_path_on_floax_scratch() {
+        let (mut app, _tiled, popup_id, _inner, mut tiled_rx, mut popup_rx) =
+            app_with_popup_screen(b"floax keyboard copy", true);
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state.copy_mode.as_ref().map(|cm| cm.pane_id),
+            Some(popup_id)
+        );
+        let keys = [
+            KeyCode::Home,
+            KeyCode::Char('v'),
+            KeyCode::Right,
+            KeyCode::Right,
+            KeyCode::Right,
+            KeyCode::Right,
+            KeyCode::Char('y'),
+        ];
+        for code in keys {
+            let key = crate::input::TerminalKey::new(code, KeyModifiers::NONE);
+            app.handle_raw_input_event(crate::raw_input::RawInputEvent::Key(key))
+                .await;
+        }
+        assert_eq!(next_clipboard_request_bytes(&mut app), b"floax");
+        assert_eq!(app.state.mode, Mode::Terminal);
+        assert!(app.state.copy_mode.is_none());
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+    }
+
     #[tokio::test]
     #[tokio::test]
     async fn ordinary_popup_mouse_drag_selects_without_hitting_covered_pane() {
@@ -6386,15 +6492,15 @@ last_pane = "prefix+tab"
             true,
         );
 
-        assert_eq!(app.state.mode, Mode::Copy);
+        // A left press in copy mode now begins a host selection on the scratch,
+        // leaving copy mode in place like a tiled-pane mouse gesture. The covered
+        // tiled pane and the popup shell must still never see the gesture.
+        assert_eq!(app.state.mode, Mode::Terminal);
+        assert!(app.state.copy_mode.is_none());
         assert_eq!(
-            app.state
-                .copy_mode
-                .as_ref()
-                .map(|copy_mode| copy_mode.pane_id),
+            app.state.selection.as_ref().map(|selection| selection.pane_id),
             Some(popup_pane_id)
         );
-        assert!(app.state.selection.is_none());
         assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(focused));
         assert!(app.state.popup_pane.is_some());
         assert!(popup_rx.try_recv().is_err());
