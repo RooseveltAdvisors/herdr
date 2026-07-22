@@ -2647,6 +2647,197 @@ navigate_pane_right = "ctrl+l"
         assert_eq!(action, Some(NavigateAction::FocusPaneLeft));
     }
 
+    // ctrl+hjkl pane navigation, modeled on tmux's `select-pane -L/-D/-U/-R`
+    // semantics and its no-prefix `bind -n C-h/C-j/C-k/C-l` pane-navigation
+    // convention. tmux is (c) Nicholas Marriott and contributors, distributed
+    // under the ISC license; only the pane-navigation behavior is mirrored
+    // here. The directional movement and no-wrap edge behavior live in
+    // `layout::find_in_direction`; these tests pin the ctrl+hjkl direct-binding
+    // surface that exposes them as a default core capability.
+
+    fn ctrl_hjkl_state() -> AppState {
+        let mut state = state_with_workspaces(&["ctrl-hjkl"]);
+        state.keybinds.focus_pane_left = crate::config::ActionKeybinds::direct("ctrl+h");
+        state.keybinds.focus_pane_down = crate::config::ActionKeybinds::direct("ctrl+j");
+        state.keybinds.focus_pane_up = crate::config::ActionKeybinds::direct("ctrl+k");
+        state.keybinds.focus_pane_right = crate::config::ActionKeybinds::direct("ctrl+l");
+        state
+    }
+
+    #[test]
+    fn ctrl_h_direct_binding_maps_to_focus_pane_left() {
+        let state = ctrl_hjkl_state();
+        let action = terminal_direct_navigation_action(
+            &state,
+            TerminalKey::new(KeyCode::Char('h'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(action, Some(NavigateAction::FocusPaneLeft));
+    }
+
+    #[test]
+    fn ctrl_j_direct_binding_maps_to_focus_pane_down() {
+        let state = ctrl_hjkl_state();
+        let action = terminal_direct_navigation_action(
+            &state,
+            TerminalKey::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(action, Some(NavigateAction::FocusPaneDown));
+    }
+
+    #[test]
+    fn ctrl_k_direct_binding_maps_to_focus_pane_up() {
+        let state = ctrl_hjkl_state();
+        let action = terminal_direct_navigation_action(
+            &state,
+            TerminalKey::new(KeyCode::Char('k'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(action, Some(NavigateAction::FocusPaneUp));
+    }
+
+    #[test]
+    fn ctrl_l_direct_binding_maps_to_focus_pane_right() {
+        let state = ctrl_hjkl_state();
+        let action = terminal_direct_navigation_action(
+            &state,
+            TerminalKey::new(KeyCode::Char('l'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(action, Some(NavigateAction::FocusPaneRight));
+    }
+
+    #[test]
+    fn ctrl_hjkl_navigates_each_direction_without_wrap() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 40);
+        // `navigate_pane` reads the focused pane from the computed view, so refresh
+        // the view after every focus change (the real app recomputes per render).
+        let nav = |state: &mut AppState, dir: NavDirection| {
+            state.navigate_pane(dir);
+            crate::ui::compute_view(state, area);
+        };
+
+        // Horizontal split: root is left, the new pane is to its right. Mirrors
+        // tmux `select-pane -L/-R`: focus moves to the neighbor, and at an edge
+        // the focus stays put (tmux `select-pane` does not wrap by default).
+        let mut state = state_with_workspaces(&["ctrl-hjkl-h"]);
+        let root = state.workspaces[0].tabs[0].root_pane;
+        let right = state.workspaces[0].test_split(Direction::Horizontal);
+        state.workspaces[0].tabs[0].layout.focus_pane(root);
+        crate::ui::compute_view(&mut state, area);
+
+        nav(&mut state, NavDirection::Right);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(right));
+        nav(&mut state, NavDirection::Left);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(root));
+        // No wrap at the left edge.
+        nav(&mut state, NavDirection::Left);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(root));
+        // No wrap at the right edge.
+        state.workspaces[0].tabs[0].layout.focus_pane(right);
+        crate::ui::compute_view(&mut state, area);
+        nav(&mut state, NavDirection::Right);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(right));
+
+        // Vertical split: root is top, the new pane is below. Mirrors tmux
+        // `select-pane -U/-D` with the same no-wrap edge behavior.
+        let mut state = state_with_workspaces(&["ctrl-hjkl-v"]);
+        let root = state.workspaces[0].tabs[0].root_pane;
+        let below = state.workspaces[0].test_split(Direction::Vertical);
+        state.workspaces[0].tabs[0].layout.focus_pane(root);
+        crate::ui::compute_view(&mut state, area);
+
+        nav(&mut state, NavDirection::Down);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(below));
+        nav(&mut state, NavDirection::Up);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(root));
+        // No wrap at the top edge.
+        nav(&mut state, NavDirection::Up);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(root));
+        // No wrap at the bottom edge.
+        state.workspaces[0].tabs[0].layout.focus_pane(below);
+        crate::ui::compute_view(&mut state, area);
+        nav(&mut state, NavDirection::Down);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(below));
+    }
+
+    #[test]
+    fn ctrl_hjkl_unbound_does_not_intercept_terminal_key() {
+        // With no ctrl+hjkl binding, the direct-binding path does not intercept
+        // the key, so tmux would forward it to the pane. This is the complement
+        // of the bound case: the binding (not the modifier) is what steals the
+        // key, exactly like tmux's `bind -n` vs. an unbound key.
+        let mut state = state_with_workspaces(&["ctrl-hjkl-unbound"]);
+        state.keybinds.focus_pane_left = crate::config::ActionKeybinds::default();
+        state.keybinds.focus_pane_down = crate::config::ActionKeybinds::default();
+        state.keybinds.focus_pane_up = crate::config::ActionKeybinds::default();
+        state.keybinds.focus_pane_right = crate::config::ActionKeybinds::default();
+
+        assert_eq!(
+            terminal_direct_navigation_action(
+                &state,
+                TerminalKey::new(KeyCode::Char('h'), KeyModifiers::CONTROL),
+            ),
+            None,
+        );
+        assert_eq!(
+            terminal_direct_navigation_action(
+                &state,
+                TerminalKey::new(KeyCode::Char('l'), KeyModifiers::CONTROL),
+            ),
+            None,
+        );
+    }
+
+    #[tokio::test]
+    async fn ctrl_hjkl_bound_key_intercepts_and_unbound_forwards_to_pane() {
+        // A no-prefix ctrl+hjkl binding is resolved before the terminal forward
+        // path, mirroring tmux `bind -n`: while bound the key never reaches the
+        // pane runtime (focus moves, or stays put at an edge with no wrap, but
+        // no bytes are forwarded). Unbinding restores forwarding so ctrl+h
+        // reaches the pane as backspace (0x08), exactly like tmux without the
+        // binding.
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &Config::default(),
+            true,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        let mut workspace = Workspace::test_new("ctrl-hjkl-forward");
+        let focused = workspace.tabs[0].root_pane;
+        let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        workspace.tabs[0].runtimes.insert(focused, runtime);
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+        // Bind focus_pane_* to ctrl+hjkl (the zeta distribution config) so the
+        // direct-binding interception path is exercised.
+        app.state.keybinds.focus_pane_left = crate::config::ActionKeybinds::direct("ctrl+h");
+        app.state.keybinds.focus_pane_down = crate::config::ActionKeybinds::direct("ctrl+j");
+        app.state.keybinds.focus_pane_up = crate::config::ActionKeybinds::direct("ctrl+k");
+        app.state.keybinds.focus_pane_right = crate::config::ActionKeybinds::direct("ctrl+l");
+
+        // Bound ctrl+l: intercepted before forwarding. With a single pane there
+        // is no right neighbor, so focus stays (no wrap) and no bytes reach the
+        // pane runtime.
+        app.handle_key(TerminalKey::new(KeyCode::Char('l'), KeyModifiers::CONTROL))
+            .await;
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(focused));
+        assert!(rx.try_recv().is_err(), "bound ctrl+l must not reach the pane");
+
+        // Unbind ctrl+hjkl and drive ctrl+h: it now forwards as backspace.
+        app.state.keybinds.focus_pane_left = crate::config::ActionKeybinds::default();
+        app.state.keybinds.focus_pane_down = crate::config::ActionKeybinds::default();
+        app.state.keybinds.focus_pane_up = crate::config::ActionKeybinds::default();
+        app.state.keybinds.focus_pane_right = crate::config::ActionKeybinds::default();
+        app.handle_key(TerminalKey::new(KeyCode::Char('h'), KeyModifiers::CONTROL))
+            .await;
+        assert_eq!(
+            rx.recv().await.expect("unbound ctrl+h forwards as backspace"),
+            bytes::Bytes::from_static(b"\x08"),
+        );
+    }
+
     #[test]
     fn terminal_direct_swap_pane_shortcut_maps_to_navigation_action() {
         let mut state = state_with_workspaces(&["test"]);

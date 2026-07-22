@@ -1212,6 +1212,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn copy_mode_ctrl_hjkl_does_not_navigate_panes() {
+        // Copy mode owns the h/j/k/l motion keys: ctrl+hjkl must not trigger pane
+        // navigation (no hit-through to the multiplexer's no-prefix direct
+        // bindings), mirroring tmux where copy-mode keys are handled by the
+        // copy keytable rather than the root-table `bind -n` bindings.
+        let (mut app, first_pane, _second_pane) = app_with_split_copy_screen(b"alpha\nbeta\n");
+        // Bind focus_pane_* to ctrl+hjkl (the zeta distribution config) so the
+        // test reflects the real no-prefix pane-navigation bindings.
+        app.state.keybinds.focus_pane_left = crate::config::ActionKeybinds::direct("ctrl+h");
+        app.state.keybinds.focus_pane_down = crate::config::ActionKeybinds::direct("ctrl+j");
+        app.state.keybinds.focus_pane_up = crate::config::ActionKeybinds::direct("ctrl+k");
+        app.state.keybinds.focus_pane_right = crate::config::ActionKeybinds::direct("ctrl+l");
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(first_pane));
+
+        for code in [
+            KeyCode::Char('h'),
+            KeyCode::Char('j'),
+            KeyCode::Char('k'),
+            KeyCode::Char('l'),
+        ] {
+            app.handle_key(TerminalKey::new(code, KeyModifiers::CONTROL))
+                .await;
+            assert_eq!(
+                app.state.mode,
+                Mode::Copy,
+                "ctrl+{code:?} must stay in copy mode"
+            );
+            assert_eq!(
+                app.state.workspaces[0].focused_pane_id(),
+                Some(first_pane),
+                "ctrl+{code:?} must not navigate panes from copy mode"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn copy_mode_ctrl_b_uses_page_up() {
         let bytes = numbered_lines_bytes(64);
         let (mut app, pane_id) = app_with_copy_scrollback(&bytes);
