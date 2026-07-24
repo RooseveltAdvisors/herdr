@@ -252,7 +252,7 @@ impl App {
             }
             NavigateAction::FocusAgent(idx) => {
                 if let Some((ws_idx, pane_id)) = self.agent_entry_target(idx) {
-                    self.focus_pane_internal_via_api(ws_idx, pane_id);
+                    self.focus_agent_internal_via_api(ws_idx, pane_id);
                     self.state.ensure_agent_panel_entry_visible(idx);
                     leave_navigate_mode(&mut self.state);
                 }
@@ -282,21 +282,21 @@ impl App {
             }
             NavigateAction::PreviousAgent => {
                 if let Some((idx, ws_idx, pane_id)) = self.relative_agent_entry(false) {
-                    self.focus_pane_internal_via_api(ws_idx, pane_id);
+                    self.focus_agent_internal_via_api(ws_idx, pane_id);
                     self.state.ensure_agent_panel_entry_visible(idx);
                     leave_navigate_mode(&mut self.state);
                 }
             }
             NavigateAction::NextAgent => {
                 if let Some((idx, ws_idx, pane_id)) = self.relative_agent_entry(true) {
-                    self.focus_pane_internal_via_api(ws_idx, pane_id);
+                    self.focus_agent_internal_via_api(ws_idx, pane_id);
                     self.state.ensure_agent_panel_entry_visible(idx);
                     leave_navigate_mode(&mut self.state);
                 }
             }
             NavigateAction::LastAgent => {
                 if let Some((ws_idx, pane_id)) = self.state.last_agent_focus_target() {
-                    self.focus_pane_internal_via_api(ws_idx, pane_id);
+                    self.focus_agent_internal_via_api(ws_idx, pane_id);
                     if let Some(idx) = crate::ui::agent_panel_entries(&self.state)
                         .iter()
                         .position(|entry| entry.ws_idx == ws_idx && entry.pane_id == pane_id)
@@ -308,7 +308,7 @@ impl App {
             }
             NavigateAction::NextAgentInWorkspace => {
                 if let Some((idx, ws_idx, pane_id)) = self.state.next_agent_entry_in_workspace() {
-                    self.focus_pane_internal_via_api(ws_idx, pane_id);
+                    self.focus_agent_internal_via_api(ws_idx, pane_id);
                     self.state.ensure_agent_panel_entry_visible(idx);
                     leave_navigate_mode(&mut self.state);
                 }
@@ -539,6 +539,20 @@ impl App {
         self.runtime_pane_focus("tui.pane.focus", pane_id);
     }
 
+    pub(crate) fn focus_agent_internal_via_api(
+        &mut self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+    ) {
+        let Some(target) = self.public_pane_id(ws_idx, pane_id) else {
+            return;
+        };
+        self.dispatch_runtime_mutation(
+            "tui.agent.focus",
+            crate::api::schema::Method::AgentFocus(crate::api::schema::AgentTarget { target }),
+        );
+    }
+
     pub(crate) fn focus_pane_direction_via_api(&mut self, direction: NavDirection) {
         if let Some((ws_idx, target)) = self.directional_pane_target_from_view(direction) {
             self.focus_pane_internal_via_api(ws_idx, target);
@@ -683,7 +697,7 @@ impl App {
         else {
             return;
         };
-        self.focus_pane_internal_via_api(ws_idx, target.pane_id);
+        self.focus_agent_internal_via_api(ws_idx, target.pane_id);
         self.state.toast = None;
         self.state.mode = Mode::Terminal;
     }

@@ -38,6 +38,10 @@ pub(super) enum MouseAction {
         ws_idx: usize,
         pane_id: crate::layout::PaneId,
     },
+    FocusAgent {
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+    },
     FocusToastTarget,
     MoveWorkspace {
         source_ws_idx: usize,
@@ -528,7 +532,7 @@ impl AppState {
                             self.collapsed_agent_detail_target_at(mouse.row)
                         {
                             self.mode = Mode::Terminal;
-                            return Some(MouseAction::FocusPane { ws_idx, pane_id });
+                            return Some(MouseAction::FocusAgent { ws_idx, pane_id });
                         }
                         return None;
                     }
@@ -619,7 +623,7 @@ impl AppState {
                         self.agent_detail_target_at(mouse.row)
                     {
                         self.mode = Mode::Terminal;
-                        return Some(MouseAction::FocusPane { ws_idx, pane_id });
+                        return Some(MouseAction::FocusAgent { ws_idx, pane_id });
                     }
                 } else if let Some(info) = self.pane_at(mouse.column, mouse.row).cloned() {
                     if self.mode != Mode::Terminal {
@@ -1185,7 +1189,7 @@ impl AppState {
                 pane_id,
             }) => {
                 self.mode = Mode::Terminal;
-                return MobileMouseResult::Action(MouseAction::FocusPane { ws_idx, pane_id });
+                return MobileMouseResult::Action(MouseAction::FocusAgent { ws_idx, pane_id });
             }
             Some(crate::ui::MobileSwitcherTarget::Menu(action_idx)) => {
                 let actions = global_menu_actions(self);

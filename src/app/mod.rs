@@ -539,6 +539,7 @@ impl App {
             previous_pane_focus: None,
             current_agent_focus: None,
             last_agent: None,
+            current_workspace_focus: None,
             last_workspace: None,
             selected,
             mode,

@@ -1457,6 +1457,7 @@ pub struct AppState {
     pub(crate) previous_pane_focus: Option<PaneFocusTarget>,
     pub(crate) current_agent_focus: Option<PaneFocusTarget>,
     pub(crate) last_agent: Option<PaneFocusTarget>,
+    pub(crate) current_workspace_focus: Option<String>,
     pub(crate) last_workspace: Option<String>,
     pub selected: usize,
     pub mode: Mode,
@@ -1903,6 +1904,7 @@ impl AppState {
             previous_pane_focus: None,
             current_agent_focus: None,
             last_agent: None,
+            current_workspace_focus: None,
             last_workspace: None,
             selected: 0,
             mode: Mode::Navigate,
@@ -2288,6 +2290,12 @@ impl AppState {
         }
         if let Some(focus) = &self.last_agent {
             assert_workspace_pane(&focus.workspace_id, focus.pane_id, "last agent focus");
+        }
+        if let Some(workspace_id) = &self.current_workspace_focus {
+            assert!(
+                workspace_ids.contains(workspace_id),
+                "current workspace focus references missing workspace {workspace_id}"
+            );
         }
         if let Some(workspace_id) = &self.last_workspace {
             assert!(
