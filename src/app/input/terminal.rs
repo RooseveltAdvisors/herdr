@@ -270,8 +270,8 @@ impl App {
     }
 
     pub(crate) fn host_keyboard_report_all_requested(&self) -> bool {
-        if self.state.popup_pane.is_none()
-            && matches!(self.state.mode, Mode::Prefix | Mode::Navigate)
+        if matches!(self.state.mode, Mode::Prefix | Mode::Navigate)
+            && (self.state.popup_pane.is_none() || self.state.visible_retained_scratch().is_some())
         {
             return true;
         }

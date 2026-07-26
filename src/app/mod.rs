@@ -5238,6 +5238,23 @@ last_pane = "prefix+tab"
         assert!(app.host_keyboard_report_all_requested());
         app.state.mode = Mode::RenameWorkspace;
         assert!(!app.host_keyboard_report_all_requested());
+
+        let (popup_runtime, _rx) = TerminalRuntime::test_with_channel(80, 24);
+        app.install_test_popup_runtime(popup_runtime);
+        app.state.mode = Mode::Prefix;
+        assert!(!app.host_keyboard_report_all_requested());
+
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: "test".into(),
+                plugin_id: "test.floax".into(),
+                action_id: "toggle".into(),
+            },
+            Some(focused),
+        );
+        assert!(app.host_keyboard_report_all_requested());
+        app.state.mode = Mode::Navigate;
+        assert!(app.host_keyboard_report_all_requested());
     }
 
     #[tokio::test]
