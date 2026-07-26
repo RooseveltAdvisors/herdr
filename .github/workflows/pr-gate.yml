@@ -15,9 +15,9 @@ jobs:
       - name: Check pull request intake policy
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
-          github-token: ${{ secrets.KANGAL_GITHUB_TOKEN }}
+          github-token: ${{ secrets.KANGAL_GITHUB_TOKEN || github.token }}
           script: |
-            const CANONICAL_REPOSITORY = 'ogulcancelik/herdr';
+            const CANONICAL_REPOSITORY = context.payload.repository.full_name.toLowerCase();
             const KANGAL_USER_ID = 285672167;
             const CI_ONLY_PR_AUTHOR_IDS = new Set([
               49699333, // dependabot[bot]
