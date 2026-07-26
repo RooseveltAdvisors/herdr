@@ -2837,7 +2837,10 @@ navigate_pane_right = "ctrl+l"
         app.handle_key(TerminalKey::new(KeyCode::Char('l'), KeyModifiers::CONTROL))
             .await;
         assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(focused));
-        assert!(rx.try_recv().is_err(), "bound ctrl+l must not reach the pane");
+        assert!(
+            rx.try_recv().is_err(),
+            "bound ctrl+l must not reach the pane"
+        );
 
         // Unbind ctrl+hjkl and drive ctrl+h: it now forwards as backspace.
         app.state.keybinds.focus_pane_left = crate::config::ActionKeybinds::default();
@@ -2847,7 +2850,9 @@ navigate_pane_right = "ctrl+l"
         app.handle_key(TerminalKey::new(KeyCode::Char('h'), KeyModifiers::CONTROL))
             .await;
         assert_eq!(
-            rx.recv().await.expect("unbound ctrl+h forwards as backspace"),
+            rx.recv()
+                .await
+                .expect("unbound ctrl+h forwards as backspace"),
             bytes::Bytes::from_static(b"\x08"),
         );
     }

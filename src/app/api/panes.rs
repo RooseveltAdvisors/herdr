@@ -51,7 +51,7 @@ impl App {
         };
         let (rows, cols) = self.state.estimate_pane_size();
         let split_cwd = params.cwd.map(std::path::PathBuf::from).or_else(|| {
-            let follow_cwd = self.follow_cwd_for_pane_in_workspace(ws_idx, target_pane_id);
+            let follow_cwd = self.launch_cwd_for_pane_in_workspace(ws_idx, target_pane_id);
             Some(self.resolve_new_terminal_cwd(follow_cwd))
         });
         let default_shell = self.state.default_shell.clone();
@@ -1357,7 +1357,7 @@ impl App {
                 return pane_not_found(id, &params.pane_id);
             };
             let revision = runtime.content_revision();
-            let text = crate::app::api_helpers::read_terminal_snapshot(
+            let snapshot = crate::app::api_helpers::read_terminal_snapshot(
                 runtime,
                 params.source,
                 params.format,
@@ -1372,9 +1372,9 @@ impl App {
                         tab_id,
                         source: params.source,
                         format: params.format,
-                        text,
+                        text: snapshot.text,
                         revision,
-                        truncated: false,
+                        truncated: snapshot.truncated,
                     },
                 },
             );
@@ -1591,7 +1591,14 @@ impl App {
                 );
             }
         }
-        match terminal.accept_metadata_report(&source, params.seq, tokens.is_some()) {
+        match terminal.accept_metadata_report(
+            &source,
+            params.seq,
+            tokens.is_some(),
+            agent_label
+                .as_deref()
+                .and_then(crate::detect::parse_agent_label),
+        ) {
             Ok(true) => {}
             Ok(false) => return encode_success(id, ResponseResult::Ok {}),
             Err(()) => {

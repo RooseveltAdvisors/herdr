@@ -338,7 +338,7 @@ impl App {
                 self.state.copy_mode = None;
                 self.state.mode = Mode::Terminal;
                 self.handle_popup_mouse(mouse);
-                self.forward_requested_clipboard_write();
+                self.dispatch_pending_clipboard_write();
                 self.sync_selection_autoscroll_deadline();
                 self.drain_pending_session_surface_layout_update();
                 return;
@@ -349,7 +349,7 @@ impl App {
                     || self.state.retained_scratch_is_obscured_by_plugin_pane()))
             {
                 self.handle_popup_mouse(mouse);
-                self.forward_requested_clipboard_write();
+                self.dispatch_pending_clipboard_write();
                 self.sync_selection_autoscroll_deadline();
                 self.drain_pending_session_surface_layout_update();
                 return;
@@ -522,7 +522,13 @@ impl App {
         let Some(popup) = self.state.visible_retained_scratch() else {
             return false;
         };
-        if self.state.copy_mode.as_ref().map(|copy_mode| copy_mode.pane_id) != Some(popup.pane_id) {
+        if self
+            .state
+            .copy_mode
+            .as_ref()
+            .map(|copy_mode| copy_mode.pane_id)
+            != Some(popup.pane_id)
+        {
             return false;
         }
         if self
@@ -661,6 +667,9 @@ impl App {
                 .and_then(|rt| rt.encode_mouse_motion(mouse.kind, column, row, mouse.modifiers)),
         };
         let Some(bytes) = bytes else {
+            return;
+        };
+        let Some(rt) = self.popup_runtime() else {
             return;
         };
         if !matches!(mouse.kind, MouseEventKind::Moved) {

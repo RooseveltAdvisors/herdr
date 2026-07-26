@@ -6163,7 +6163,11 @@ last_pane = "prefix+tab"
 
         for event in [
             mouse_event(MouseEventKind::Down(MouseButton::Left), inner.x, inner.y),
-            mouse_event(MouseEventKind::Drag(MouseButton::Left), inner.x + 4, inner.y),
+            mouse_event(
+                MouseEventKind::Drag(MouseButton::Left),
+                inner.x + 4,
+                inner.y,
+            ),
             mouse_event(MouseEventKind::Up(MouseButton::Left), inner.x + 4, inner.y),
         ] {
             app.route_client_events(vec![crate::raw_input::RawInputEvent::Mouse(event)], true);
@@ -6194,9 +6198,21 @@ last_pane = "prefix+tab"
         let covered_row = inner.y.saturating_sub(2);
 
         for event in [
-            mouse_event(MouseEventKind::Down(MouseButton::Left), inner.x + 1, inner.y),
-            mouse_event(MouseEventKind::Drag(MouseButton::Left), covered_column, covered_row),
-            mouse_event(MouseEventKind::Up(MouseButton::Left), covered_column, covered_row),
+            mouse_event(
+                MouseEventKind::Down(MouseButton::Left),
+                inner.x + 1,
+                inner.y,
+            ),
+            mouse_event(
+                MouseEventKind::Drag(MouseButton::Left),
+                covered_column,
+                covered_row,
+            ),
+            mouse_event(
+                MouseEventKind::Up(MouseButton::Left),
+                covered_column,
+                covered_row,
+            ),
         ] {
             app.route_client_events(vec![crate::raw_input::RawInputEvent::Mouse(event)], true);
         }
@@ -6499,7 +6515,10 @@ last_pane = "prefix+tab"
         assert_eq!(app.state.mode, Mode::Terminal);
         assert!(app.state.copy_mode.is_none());
         assert_eq!(
-            app.state.selection.as_ref().map(|selection| selection.pane_id),
+            app.state
+                .selection
+                .as_ref()
+                .map(|selection| selection.pane_id),
             Some(popup_pane_id)
         );
         assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(focused));
