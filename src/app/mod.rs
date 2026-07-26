@@ -6258,7 +6258,6 @@ last_pane = "prefix+tab"
     }
 
     #[tokio::test]
-    #[tokio::test]
     async fn ordinary_popup_mouse_drag_selects_without_hitting_covered_pane() {
         let (mut app, _tiled_pane_id, popup_pane_id, inner, mut tiled_rx, mut popup_rx) =
             app_with_popup_screen(b"general popup copy", false);
