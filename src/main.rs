@@ -171,7 +171,7 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 
 # Prefix-mode actions
 # help = "prefix+?"
-# settings = "prefix+s"
+# settings = "prefix+comma"
 # detach = "prefix+q"
 # reload_config = "prefix+shift+r"
 # open_notification_target = "prefix+o"
@@ -198,6 +198,8 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # close_tab = "prefix+shift+x"
 # rename_pane = "prefix+shift+p"
 # edit_scrollback = "prefix+e"
+# copy_mode = "prefix+["
+# pluck = "prefix+s"
 # focus_pane_left = "prefix+h"
 # focus_pane_down = "prefix+j"
 # focus_pane_up = "prefix+k"
