@@ -5205,33 +5205,41 @@ last_pane = "prefix+tab"
         let (runtime, _rx) =
             TerminalRuntime::test_with_channel_and_scrollback_bytes(80, 24, 0, b"\x1b[>15u", 1);
         workspace.tabs[0].runtimes.insert(focused, runtime);
-        app.state.workspaces = vec![workspace];
-        app.state.active = Some(0);
-        app.state.selected = 0;
+        let inactive_workspace = Workspace::test_new("inactive");
+        app.state.workspaces = vec![inactive_workspace, workspace];
+        let active_ws_idx = 1;
+        app.state.active = Some(active_ws_idx);
+        app.state.selected = active_ws_idx;
         app.state.mode = Mode::Terminal;
 
         assert!(app.host_keyboard_report_all_requested());
 
         app.state
-            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, focused)
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, active_ws_idx, focused)
             .unwrap()
             .test_process_pty_bytes(b"\x1b[<u");
         assert!(!app.host_keyboard_report_all_requested());
 
         app.state
-            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, focused)
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, active_ws_idx, focused)
             .unwrap()
             .test_process_pty_bytes(b"\x1b[>15u");
-        let other_pane = app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+        let other_pane =
+            app.state.workspaces[active_ws_idx].test_split(ratatui::layout::Direction::Horizontal);
         let (other_runtime, _rx) =
             TerminalRuntime::test_with_channel_and_scrollback_bytes(80, 24, 0, b"\x1b[>7u", 1);
-        app.state.workspaces[0].tabs[0]
+        app.state.workspaces[active_ws_idx].tabs[0]
             .runtimes
             .insert(other_pane, other_runtime);
-        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(other_pane));
+        assert_eq!(
+            app.state.workspaces[active_ws_idx].focused_pane_id(),
+            Some(other_pane)
+        );
         assert!(!app.host_keyboard_report_all_requested());
 
-        assert!(app.state.focus_pane_in_workspace(0, focused));
+        assert!(app
+            .state
+            .focus_pane_in_workspace(active_ws_idx, focused));
         app.state.mode = Mode::Prefix;
         assert!(app.host_keyboard_report_all_requested());
         app.state.mode = Mode::Navigate;
@@ -5246,7 +5254,7 @@ last_pane = "prefix+tab"
 
         app.mark_test_popup_retained(
             crate::app::state::RetainedScratchKey {
-                workspace_id: app.state.workspaces[0].id.clone(),
+                workspace_id: app.state.workspaces[active_ws_idx].id.clone(),
                 plugin_id: "test.floax".into(),
                 action_id: "toggle".into(),
             },
