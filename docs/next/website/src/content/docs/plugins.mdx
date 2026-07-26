@@ -283,6 +283,50 @@ while Windows clients connect to a named pipe. CLI calls through
 [CLI reference](/docs/cli-reference/) for available commands and
 [socket API](/docs/socket-api/) for raw request shapes.
 
+## Retained scratch shells
+
+An action may request the narrow retained-scratch capability:
+
+```toml
+[[actions]]
+id = "toggle"
+title = "Toggle floating scratch"
+contexts = ["workspace"]
+retained_scratch = true
+command = ["sh", "toggle.sh"]
+```
+
+The action command can then use its injected plugin, action, and workspace
+identity without accepting arbitrary shell commands:
+
+```sh
+exec "$HERDR_BIN_PATH" plugin scratch toggle --width 80% --height 80%
+```
+
+Herdr validates that the installed, enabled action declared
+`retained_scratch = true`. Each `(workspace, plugin, action)` owns one
+interactive shell PTY. Toggle creates and shows it from the focused pane cwd,
+hides it without stopping the PTY, and later shows the same terminal state.
+Switching workspaces auto-hides the surface, shell exit clears the owner slot,
+and the next toggle starts a fresh shell. Only one popup surface may be visible
+session-wide. Retained scratches are runtime-only and are not restored after a
+Herdr restart.
+
+While visible, the scratch is the effective plugin source and receives an
+ephemeral `<workspace>:scratch-<id>` identity. Visual tools can use that identity
+with `pane.current`, `pane.get`, `pane.layout`, `pane.process_info`, `pane.read`,
+and `pane.copy_mode_jump`; it is not added to `pane.list`, persistence, agent
+APIs, or pane lifecycle events. Copy mode remains on the visible scratch.
+Settings and other chrome modes auto-hide it, while scrollback editing captures
+the scratch first and then hides it for the editor overlay.
+
+This capability is separate from `placement = "popup"`. Existing popup panes
+remain one-shot commands: `popup.close` stops them, and their prefix input is
+forwarded unchanged. If a plugin popup tool opens while a retained scratch owns
+the popup slot, Herdr runs that tool as a temporary zoomed overlay instead. The
+overlay receives the scratch as its invocation context, visually obscures it
+without stopping its PTY, and reveals it again on exit.
+
 ## Panes
 
 Manifest pane `placement` defaults to `overlay`, which opens a temporary zoomed
@@ -322,7 +366,14 @@ events, and does not participate in pane, layout, persistence, or agent APIs.
 Its process does not receive `HERDR_PANE_ID`; the underlying tiled pane remains
 available through `HERDR_PLUGIN_CONTEXT_JSON`.
 Opening a popup returns `ui_busy` while Settings, Copy mode, or another Herdr
-modal is active, and `plugin.pane.open` returns an `ok` result after launch.
+modal is active, and `plugin.pane.open` returns an `ok` result after a normal
+popup launch. When a retained scratch triggers the overlay fallback described
+above, it returns the normal `plugin_pane_opened` overlay result instead.
+A visual picker popup can finish with `pane.copy_mode_jump`, passing the content
+revision from its visible `pane.read`, the matching scroll offset, and a
+zero-based visual row and terminal cell column. Herdr rejects stale coordinates,
+then focuses the source pane and leaves copy mode active at that cell after the
+popup exits.
 
 On Windows, build commands, action commands, and event commands resolve common
 `PATHEXT` shims such as `npm.cmd`, `bun.cmd`, and `pnpm.cmd` when the bare

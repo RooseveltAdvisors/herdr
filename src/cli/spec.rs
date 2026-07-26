@@ -519,7 +519,17 @@ fn pane_command() -> Command {
                 .arg(option("lines", "N"))
                 .arg(text_ansi_format_option())
                 .arg(flag("ansi"))
-                .arg(flag("raw")),
+                .arg(flag("raw"))
+                .arg(flag("json")),
+        )
+        .subcommand(
+            Command::new("copy-mode-jump")
+                .about("Enter copy mode at a visible pane cell")
+                .arg(required("pane_id", "PANE_ID"))
+                .arg(option("viewport-row", "N"))
+                .arg(option("viewport-col", "N"))
+                .arg(option("revision", "N"))
+                .arg(option("offset-from-bottom", "N")),
         )
         .subcommand(
             Command::new("rename")
@@ -824,6 +834,19 @@ fn plugin_command() -> Command {
                         .about("Invoke a plugin action")
                         .arg(required("action_id", "ACTION_ID"))
                         .arg(option("plugin", "ID")),
+                ),
+        )
+        .subcommand(
+            Command::new("scratch")
+                .about("Manage permission-checked retained scratch shells")
+                .subcommand(
+                    Command::new("toggle")
+                        .about("Toggle the action-owned scratch in a workspace")
+                        .arg(option("plugin", "ID"))
+                        .arg(option("action", "ID"))
+                        .arg(option("workspace", "ID"))
+                        .arg(option("width", "SIZE"))
+                        .arg(option("height", "SIZE")),
                 ),
         )
         .subcommand(

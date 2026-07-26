@@ -183,6 +183,9 @@ impl App {
                 self.close_popup_pane();
                 return;
             }
+            if self.clear_hidden_retained_scratch_for_pane(*pane_id) {
+                return;
+            }
             let previous_toast = self.state.toast.clone();
             if let Some(update) = self.state.publish_pane_process_exit_if_agent(*pane_id) {
                 self.sync_full_lifecycle_authority_detection_pauses();
@@ -341,6 +344,7 @@ impl App {
 
         self.sync_toast_deadline(previous_toast);
         self.shutdown_detached_terminal_runtimes();
+        self.drain_pending_session_surface_layout_update();
     }
 
     fn reset_agent_detection_for_agents(&self, agents: &[crate::detect::Agent]) {
@@ -476,7 +480,11 @@ impl App {
         tab.zoomed = overlay.previous_zoomed;
 
         if was_overlay_active && self.state.active == Some(overlay.ws_idx) {
-            self.state.mode = Mode::Terminal;
+            self.state.mode = if self.state.copy_mode_pane_is_focused() {
+                Mode::Copy
+            } else {
+                Mode::Terminal
+            };
         }
     }
 
@@ -895,6 +903,15 @@ impl App {
         &mut self,
         request: crate::api::schema::Request,
     ) -> String {
+        let response = self.dispatch_api_request_after_internal_events_drained(request);
+        self.drain_pending_session_surface_layout_update();
+        response
+    }
+
+    fn dispatch_api_request_after_internal_events_drained(
+        &mut self,
+        request: crate::api::schema::Request,
+    ) -> String {
         self.sync_terminal_titles();
         use crate::api::schema::{
             ErrorBody, ErrorResponse, Method, ResponseResult, SuccessResponse,
@@ -1069,6 +1086,9 @@ impl App {
             Method::PaneFocus(target) => return self.handle_pane_focus(request.id, target),
             Method::PaneRename(params) => return self.handle_pane_rename(request.id, params),
             Method::PaneRead(params) => return self.handle_pane_read(request.id, params),
+            Method::PaneCopyModeJump(params) => {
+                return self.handle_pane_copy_mode_jump(request.id, params);
+            }
             Method::PaneGraphicsSet(params) => {
                 return self.handle_pane_graphics_set(request.id, params);
             }
@@ -1148,6 +1168,9 @@ impl App {
             }
             Method::PluginActionInvoke(params) => {
                 return self.handle_plugin_action_invoke(request.id, params);
+            }
+            Method::PluginScratchToggle(params) => {
+                return self.handle_plugin_scratch_toggle(request.id, params);
             }
             Method::PluginLogList(params) => {
                 return self.handle_plugin_log_list(request.id, params);
@@ -2072,6 +2095,65 @@ mod tests {
         assert_eq!(tab.layout.focused(), previous_focus);
         assert!(tab.zoomed);
         assert!(app.overlay_panes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn overlay_exit_restores_visible_retained_scratch_copy_mode() {
+        let mut workspace = crate::workspace::Workspace::test_new("floax-overlay");
+        let previous_focus = workspace.tabs[0].root_pane;
+        let overlay_pane = workspace.test_split(ratatui::layout::Direction::Horizontal);
+        workspace.tabs[0].zoomed = true;
+        let mut app = app_with_overlay(workspace, overlay_pane, previous_focus, false);
+        app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let (popup_pane_id, _terminal_id) = app.install_test_popup_runtime(
+            crate::terminal::TerminalRuntime::test_with_screen_bytes(
+                37,
+                10,
+                b"FLOAX_JUMP_TARGET\r\n",
+            ),
+        );
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: app.state.workspaces[0].id.clone(),
+                plugin_id: "RooseveltAdvisors.herdr-floax".into(),
+                action_id: "floax".into(),
+            },
+            Some(previous_focus),
+        );
+        app.state.plugin_panes.insert(
+            overlay_pane,
+            crate::app::state::PluginPaneRecord {
+                plugin_id: "RooseveltAdvisors.herdr-leap".into(),
+                entrypoint: "leap".into(),
+            },
+        );
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state
+                .copy_mode
+                .as_ref()
+                .map(|copy_mode| copy_mode.pane_id),
+            Some(popup_pane_id)
+        );
+
+        app.handle_internal_event(AppEvent::PaneDied {
+            pane_id: overlay_pane,
+        });
+
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state
+                .copy_mode
+                .as_ref()
+                .map(|copy_mode| copy_mode.pane_id),
+            Some(popup_pane_id)
+        );
+        assert!(app.state.popup_pane.is_some());
+        assert_eq!(
+            app.state.workspaces[0].focused_pane_id(),
+            Some(previous_focus)
+        );
     }
 
     #[test]

@@ -185,9 +185,12 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # close_workspace = "prefix+shift+d"
 # previous_workspace = "" # optional, unset by default
 # next_workspace = ""     # optional, unset by default
-# previous_agent = ""     # optional, unset by default
-# next_agent = ""         # optional, unset by default
-# focus_agent = ""        # optional indexed binding, e.g. "prefix+alt+1..9"
+# last_workspace = ""     # optional MRU toggle, e.g. "prefix+shift+l"
+# previous_agent = ""             # optional, unset by default
+# next_agent = ""                 # optional, unset by default
+# last_agent = ""                 # optional MRU toggle, e.g. "prefix+l"
+# next_agent_in_workspace = ""    # optional, unset by default
+# focus_agent = ""                # optional indexed binding, e.g. "prefix+alt+1..9"
 # remote_image_paste = "ctrl+v" # only active in herdr --remote; empty disables raw-key image paste
 # new_tab = "prefix+c"
 # rename_tab = "prefix+shift+t"
@@ -315,6 +318,10 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # Hide the tab row when a workspace has exactly one tab.
 # New tabs can still be created with the configured keybinding.
 # hide_tab_bar_when_single_tab = false
+
+# Optional prefix-mode hint chips. Entries are prefix-key right-hand sides and
+# resolve against active built-in and [[keys.command]] bindings.
+# prefix_hint_keys = ["f", "j", "space", "w"]
 
 # Agent panel ordering: "spaces" (grouped by space) or "priority" (attention queue).
 # "workspaces" is accepted as an alias for "spaces".

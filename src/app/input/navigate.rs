@@ -121,6 +121,7 @@ impl App {
             self.cancel_copy_mode_if_active();
             self.execute_tui_navigate_action(action, ActionContext::Prefix);
         }
+        self.hide_retained_scratch_for_chrome_mode();
         self.selection_autoscroll_deadline = None;
     }
 
@@ -251,12 +252,13 @@ impl App {
             }
             NavigateAction::FocusAgent(idx) => {
                 if let Some((ws_idx, pane_id)) = self.agent_entry_target(idx) {
-                    self.focus_pane_internal_via_api(ws_idx, pane_id);
+                    self.focus_agent_internal_via_api(ws_idx, pane_id);
                     self.state.ensure_agent_panel_entry_visible(idx);
                     leave_navigate_mode(&mut self.state);
                 }
             }
             NavigateAction::WorkspacePicker => {
+                let _ = self.state.stash_visible_retained_scratch(true);
                 self.state.mobile_switcher_scroll = 0;
                 self.state.mode = Mode::Navigate;
             }
@@ -272,16 +274,41 @@ impl App {
                     leave_navigate_mode(&mut self.state);
                 }
             }
+            NavigateAction::LastWorkspace => {
+                if let Some(ws_idx) = self.state.last_workspace_index() {
+                    self.focus_workspace_idx_via_api(ws_idx);
+                    leave_navigate_mode(&mut self.state);
+                }
+            }
             NavigateAction::PreviousAgent => {
                 if let Some((idx, ws_idx, pane_id)) = self.relative_agent_entry(false) {
-                    self.focus_pane_internal_via_api(ws_idx, pane_id);
+                    self.focus_agent_internal_via_api(ws_idx, pane_id);
                     self.state.ensure_agent_panel_entry_visible(idx);
                     leave_navigate_mode(&mut self.state);
                 }
             }
             NavigateAction::NextAgent => {
                 if let Some((idx, ws_idx, pane_id)) = self.relative_agent_entry(true) {
-                    self.focus_pane_internal_via_api(ws_idx, pane_id);
+                    self.focus_agent_internal_via_api(ws_idx, pane_id);
+                    self.state.ensure_agent_panel_entry_visible(idx);
+                    leave_navigate_mode(&mut self.state);
+                }
+            }
+            NavigateAction::LastAgent => {
+                if let Some((ws_idx, pane_id)) = self.state.last_agent_focus_target() {
+                    self.focus_agent_internal_via_api(ws_idx, pane_id);
+                    if let Some(idx) = crate::ui::agent_panel_entries(&self.state)
+                        .iter()
+                        .position(|entry| entry.ws_idx == ws_idx && entry.pane_id == pane_id)
+                    {
+                        self.state.ensure_agent_panel_entry_visible(idx);
+                    }
+                    leave_navigate_mode(&mut self.state);
+                }
+            }
+            NavigateAction::NextAgentInWorkspace => {
+                if let Some((idx, ws_idx, pane_id)) = self.state.next_agent_entry_in_workspace() {
+                    self.focus_agent_internal_via_api(ws_idx, pane_id);
                     self.state.ensure_agent_panel_entry_visible(idx);
                     leave_navigate_mode(&mut self.state);
                 }
@@ -377,7 +404,10 @@ impl App {
                 self.zoom_focused_pane_via_api();
                 leave_navigate_mode(&mut self.state);
             }
-            NavigateAction::EnterResizeMode => self.state.mode = Mode::Resize,
+            NavigateAction::EnterResizeMode => {
+                let _ = self.state.stash_visible_retained_scratch(true);
+                self.state.mode = Mode::Resize;
+            }
             NavigateAction::ToggleSidebar => {
                 self.state.sidebar_collapsed = !self.state.sidebar_collapsed;
                 leave_navigate_mode(&mut self.state);
@@ -507,6 +537,20 @@ impl App {
             return;
         };
         self.runtime_pane_focus("tui.pane.focus", pane_id);
+    }
+
+    pub(crate) fn focus_agent_internal_via_api(
+        &mut self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+    ) {
+        let Some(target) = self.public_pane_id(ws_idx, pane_id) else {
+            return;
+        };
+        self.dispatch_runtime_mutation(
+            "tui.agent.focus",
+            crate::api::schema::Method::AgentFocus(crate::api::schema::AgentTarget { target }),
+        );
     }
 
     pub(crate) fn focus_pane_direction_via_api(&mut self, direction: NavDirection) {
@@ -653,7 +697,7 @@ impl App {
         else {
             return;
         };
-        self.focus_pane_internal_via_api(ws_idx, target.pane_id);
+        self.focus_agent_internal_via_api(ws_idx, target.pane_id);
         self.state.toast = None;
         self.state.mode = Mode::Terminal;
     }
@@ -749,13 +793,18 @@ impl App {
     }
 
     fn pass_through_key_to_focused_pane(&mut self, key: TerminalKey) -> bool {
-        let Some(ws_idx) = self.state.active else {
-            return false;
+        let rt = if self.popup_is_retained_scratch()
+            && !self.state.retained_scratch_is_obscured_by_plugin_pane()
+        {
+            self.popup_runtime()
+        } else {
+            let Some(ws_idx) = self.state.active else {
+                return false;
+            };
+            self.state
+                .focused_runtime_in_workspace(&self.terminal_runtimes, ws_idx)
         };
-        let Some(rt) = self
-            .state
-            .focused_runtime_in_workspace(&self.terminal_runtimes, ws_idx)
-        else {
+        let Some(rt) = rt else {
             return false;
         };
 
@@ -839,7 +888,18 @@ impl App {
                 if let Some(tab_id) = self.public_tab_id(ws_idx, tab_idx) {
                     env.push(("HERDR_ACTIVE_TAB_ID".to_string(), tab_id));
                 }
-                if let Some(pane_id) = workspace.focused_pane_id() {
+                if let Some(popup) = self.visible_retained_scratch_pane_info() {
+                    env.push(("HERDR_ACTIVE_PANE_ID".to_string(), popup.pane_id));
+                    if let Some(pane_cwd) = popup.cwd.map(std::path::PathBuf::from) {
+                        env.push((
+                            "HERDR_ACTIVE_PANE_CWD".to_string(),
+                            pane_cwd.display().to_string(),
+                        ));
+                        if pane_cwd.is_dir() {
+                            cwd = Some(pane_cwd);
+                        }
+                    }
+                } else if let Some(pane_id) = workspace.focused_pane_id() {
                     if let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) {
                         env.push(("HERDR_ACTIVE_PANE_ID".to_string(), public_pane_id));
                     }
@@ -901,14 +961,36 @@ impl App {
             .state
             .active
             .ok_or_else(|| std::io::Error::other("no active workspace"))?;
-        let ws = self
-            .state
+        self.state
             .workspaces
             .get(ws_idx)
             .ok_or_else(|| std::io::Error::other("active workspace disappeared"))?;
-        let pane_id = ws
-            .focused_pane_id()
+        let pane_id = self
+            .state
+            .effective_focused_pane_id()
             .ok_or_else(|| std::io::Error::other("no focused pane"))?;
+        let source_is_retained_scratch = self
+            .state
+            .visible_retained_scratch()
+            .is_some_and(|popup| popup.pane_id == pane_id);
+        let public_pane_id = if source_is_retained_scratch {
+            self.public_visible_retained_scratch_id()
+        } else {
+            self.public_pane_id(ws_idx, pane_id)
+        };
+        let restore_scratch = if source_is_retained_scratch {
+            self.state.popup_pane.as_ref().and_then(|popup| {
+                Some((
+                    popup.retained_key.clone()?,
+                    crate::app::popup::PopupGeometry {
+                        width: popup.width,
+                        height: popup.height,
+                    },
+                ))
+            })
+        } else {
+            None
+        };
         let scrollback = self
             .state
             .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
@@ -925,10 +1007,18 @@ impl App {
             }
         };
         let (env, _) = self.custom_command_env();
+        if restore_scratch.is_some() {
+            // The editor itself takes over the screen after the source scrollback and cwd have
+            // been captured. Copy mode and plugin readers do not take this path.
+            self.hide_retained_scratch();
+        }
         let new_pane = match self.spawn_overlay_argv_command(&argv, None, env, vec![path.clone()]) {
             Ok((_, new_pane)) => new_pane,
             Err(err) => {
                 let _ = fs::remove_file(&path);
+                if let Some((key, geometry)) = restore_scratch.as_ref() {
+                    let _ = self.show_retained_scratch(key, *geometry);
+                }
                 return Err(err);
             }
         };
@@ -939,7 +1029,7 @@ impl App {
             .remove_alias_shadowed_by_new_pane(new_pane.pane_id);
         self.state.terminals.insert(terminal_id, new_pane.terminal);
 
-        if let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) {
+        if let Some(public_pane_id) = public_pane_id {
             self.state.toast = Some(crate::app::state::ToastNotification {
                 kind: crate::app::state::ToastKind::Finished,
                 title: "opened scrollback".to_string(),
@@ -1322,8 +1412,11 @@ pub(crate) enum NavigateAction {
     WorkspacePicker,
     PreviousWorkspace,
     NextWorkspace,
+    LastWorkspace,
     PreviousAgent,
     NextAgent,
+    LastAgent,
+    NextAgentInWorkspace,
     NewTab,
     RenameTab,
     PreviousTab,
@@ -1366,8 +1459,11 @@ fn copy_mode_survives_prefix_action(action: NavigateAction) -> bool {
             | NavigateAction::FocusAgent(_)
             | NavigateAction::PreviousWorkspace
             | NavigateAction::NextWorkspace
+            | NavigateAction::LastWorkspace
             | NavigateAction::PreviousAgent
             | NavigateAction::NextAgent
+            | NavigateAction::LastAgent
+            | NavigateAction::NextAgentInWorkspace
             | NavigateAction::PreviousTab
             | NavigateAction::NextTab
             | NavigateAction::FocusPaneLeft
@@ -1464,8 +1560,14 @@ fn non_indexed_action_for_key(
         (&kb.close_workspace, NavigateAction::CloseWorkspace),
         (&kb.previous_workspace, NavigateAction::PreviousWorkspace),
         (&kb.next_workspace, NavigateAction::NextWorkspace),
+        (&kb.last_workspace, NavigateAction::LastWorkspace),
         (&kb.previous_agent, NavigateAction::PreviousAgent),
         (&kb.next_agent, NavigateAction::NextAgent),
+        (&kb.last_agent, NavigateAction::LastAgent),
+        (
+            &kb.next_agent_in_workspace,
+            NavigateAction::NextAgentInWorkspace,
+        ),
         (&kb.new_tab, NavigateAction::NewTab),
         (&kb.rename_tab, NavigateAction::RenameTab),
         (&kb.previous_tab, NavigateAction::PreviousTab),
@@ -1641,6 +1743,10 @@ pub(super) fn execute_navigate_action_in_context(
             state.next_workspace();
             leave_navigate_mode(state);
         }
+        NavigateAction::LastWorkspace => {
+            state.last_workspace();
+            leave_navigate_mode(state);
+        }
         NavigateAction::PreviousAgent => {
             state.previous_agent();
             leave_navigate_mode(state);
@@ -1648,6 +1754,15 @@ pub(super) fn execute_navigate_action_in_context(
         NavigateAction::NextAgent => {
             state.next_agent();
             leave_navigate_mode(state);
+        }
+        NavigateAction::LastAgent => {
+            state.last_agent();
+            leave_navigate_mode(state);
+        }
+        NavigateAction::NextAgentInWorkspace => {
+            if state.next_agent_in_workspace() {
+                leave_navigate_mode(state);
+            }
         }
         NavigateAction::NewTab => {
             if state.active.is_some() {
@@ -2520,6 +2635,20 @@ navigate_pane_right = "ctrl+l"
     }
 
     #[test]
+    fn terminal_direct_workspace_agent_shortcut_maps_to_navigation_action() {
+        let mut state = state_with_workspaces(&["test"]);
+        state.keybinds.next_agent_in_workspace =
+            crate::config::ActionKeybinds::direct("alt+shift+a");
+
+        let action = terminal_direct_navigation_action(
+            &state,
+            TerminalKey::new(KeyCode::Char('a'), KeyModifiers::ALT | KeyModifiers::SHIFT),
+        );
+
+        assert_eq!(action, Some(NavigateAction::NextAgentInWorkspace));
+    }
+
+    #[test]
     fn terminal_direct_focus_pane_shortcut_maps_to_navigation_action() {
         let mut state = state_with_workspaces(&["test"]);
         state.keybinds.focus_pane_left = crate::config::ActionKeybinds::direct("alt+left");
@@ -2530,6 +2659,202 @@ navigate_pane_right = "ctrl+l"
         );
 
         assert_eq!(action, Some(NavigateAction::FocusPaneLeft));
+    }
+
+    // ctrl+hjkl pane navigation, modeled on tmux's `select-pane -L/-D/-U/-R`
+    // semantics and its no-prefix `bind -n C-h/C-j/C-k/C-l` pane-navigation
+    // convention. tmux is (c) Nicholas Marriott and contributors, distributed
+    // under the ISC license; only the pane-navigation behavior is mirrored
+    // here. The directional movement and no-wrap edge behavior live in
+    // `layout::find_in_direction`; these tests pin the ctrl+hjkl direct-binding
+    // surface that exposes them as a default core capability.
+
+    fn ctrl_hjkl_state() -> AppState {
+        let mut state = state_with_workspaces(&["ctrl-hjkl"]);
+        state.keybinds.focus_pane_left = crate::config::ActionKeybinds::direct("ctrl+h");
+        state.keybinds.focus_pane_down = crate::config::ActionKeybinds::direct("ctrl+j");
+        state.keybinds.focus_pane_up = crate::config::ActionKeybinds::direct("ctrl+k");
+        state.keybinds.focus_pane_right = crate::config::ActionKeybinds::direct("ctrl+l");
+        state
+    }
+
+    #[test]
+    fn ctrl_h_direct_binding_maps_to_focus_pane_left() {
+        let state = ctrl_hjkl_state();
+        let action = terminal_direct_navigation_action(
+            &state,
+            TerminalKey::new(KeyCode::Char('h'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(action, Some(NavigateAction::FocusPaneLeft));
+    }
+
+    #[test]
+    fn ctrl_j_direct_binding_maps_to_focus_pane_down() {
+        let state = ctrl_hjkl_state();
+        let action = terminal_direct_navigation_action(
+            &state,
+            TerminalKey::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(action, Some(NavigateAction::FocusPaneDown));
+    }
+
+    #[test]
+    fn ctrl_k_direct_binding_maps_to_focus_pane_up() {
+        let state = ctrl_hjkl_state();
+        let action = terminal_direct_navigation_action(
+            &state,
+            TerminalKey::new(KeyCode::Char('k'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(action, Some(NavigateAction::FocusPaneUp));
+    }
+
+    #[test]
+    fn ctrl_l_direct_binding_maps_to_focus_pane_right() {
+        let state = ctrl_hjkl_state();
+        let action = terminal_direct_navigation_action(
+            &state,
+            TerminalKey::new(KeyCode::Char('l'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(action, Some(NavigateAction::FocusPaneRight));
+    }
+
+    #[test]
+    fn ctrl_hjkl_navigates_each_direction_without_wrap() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 40);
+        // `navigate_pane` reads the focused pane from the computed view, so refresh
+        // the view after every focus change (the real app recomputes per render).
+        let nav = |state: &mut AppState, dir: NavDirection| {
+            state.navigate_pane(dir);
+            crate::ui::compute_view(state, area);
+        };
+
+        // Horizontal split: root is left, the new pane is to its right. Mirrors
+        // tmux `select-pane -L/-R`: focus moves to the neighbor, and at an edge
+        // the focus stays put (tmux `select-pane` does not wrap by default).
+        let mut state = state_with_workspaces(&["ctrl-hjkl-h"]);
+        let root = state.workspaces[0].tabs[0].root_pane;
+        let right = state.workspaces[0].test_split(Direction::Horizontal);
+        state.workspaces[0].tabs[0].layout.focus_pane(root);
+        crate::ui::compute_view(&mut state, area);
+
+        nav(&mut state, NavDirection::Right);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(right));
+        nav(&mut state, NavDirection::Left);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(root));
+        // No wrap at the left edge.
+        nav(&mut state, NavDirection::Left);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(root));
+        // No wrap at the right edge.
+        state.workspaces[0].tabs[0].layout.focus_pane(right);
+        crate::ui::compute_view(&mut state, area);
+        nav(&mut state, NavDirection::Right);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(right));
+
+        // Vertical split: root is top, the new pane is below. Mirrors tmux
+        // `select-pane -U/-D` with the same no-wrap edge behavior.
+        let mut state = state_with_workspaces(&["ctrl-hjkl-v"]);
+        let root = state.workspaces[0].tabs[0].root_pane;
+        let below = state.workspaces[0].test_split(Direction::Vertical);
+        state.workspaces[0].tabs[0].layout.focus_pane(root);
+        crate::ui::compute_view(&mut state, area);
+
+        nav(&mut state, NavDirection::Down);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(below));
+        nav(&mut state, NavDirection::Up);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(root));
+        // No wrap at the top edge.
+        nav(&mut state, NavDirection::Up);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(root));
+        // No wrap at the bottom edge.
+        state.workspaces[0].tabs[0].layout.focus_pane(below);
+        crate::ui::compute_view(&mut state, area);
+        nav(&mut state, NavDirection::Down);
+        assert_eq!(state.workspaces[0].focused_pane_id(), Some(below));
+    }
+
+    #[test]
+    fn ctrl_hjkl_unbound_does_not_intercept_terminal_key() {
+        // With no ctrl+hjkl binding, the direct-binding path does not intercept
+        // the key, so tmux would forward it to the pane. This is the complement
+        // of the bound case: the binding (not the modifier) is what steals the
+        // key, exactly like tmux's `bind -n` vs. an unbound key.
+        let mut state = state_with_workspaces(&["ctrl-hjkl-unbound"]);
+        state.keybinds.focus_pane_left = crate::config::ActionKeybinds::default();
+        state.keybinds.focus_pane_down = crate::config::ActionKeybinds::default();
+        state.keybinds.focus_pane_up = crate::config::ActionKeybinds::default();
+        state.keybinds.focus_pane_right = crate::config::ActionKeybinds::default();
+
+        assert_eq!(
+            terminal_direct_navigation_action(
+                &state,
+                TerminalKey::new(KeyCode::Char('h'), KeyModifiers::CONTROL),
+            ),
+            None,
+        );
+        assert_eq!(
+            terminal_direct_navigation_action(
+                &state,
+                TerminalKey::new(KeyCode::Char('l'), KeyModifiers::CONTROL),
+            ),
+            None,
+        );
+    }
+
+    #[tokio::test]
+    async fn ctrl_hjkl_bound_key_intercepts_and_unbound_forwards_to_pane() {
+        // A no-prefix ctrl+hjkl binding is resolved before the terminal forward
+        // path, mirroring tmux `bind -n`: while bound the key never reaches the
+        // pane runtime (focus moves, or stays put at an edge with no wrap, but
+        // no bytes are forwarded). Unbinding restores forwarding so ctrl+h
+        // reaches the pane as backspace (0x08), exactly like tmux without the
+        // binding.
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &Config::default(),
+            true,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        let mut workspace = Workspace::test_new("ctrl-hjkl-forward");
+        let focused = workspace.tabs[0].root_pane;
+        let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        workspace.tabs[0].runtimes.insert(focused, runtime);
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+        // Bind focus_pane_* to ctrl+hjkl (the zeta distribution config) so the
+        // direct-binding interception path is exercised.
+        app.state.keybinds.focus_pane_left = crate::config::ActionKeybinds::direct("ctrl+h");
+        app.state.keybinds.focus_pane_down = crate::config::ActionKeybinds::direct("ctrl+j");
+        app.state.keybinds.focus_pane_up = crate::config::ActionKeybinds::direct("ctrl+k");
+        app.state.keybinds.focus_pane_right = crate::config::ActionKeybinds::direct("ctrl+l");
+
+        // Bound ctrl+l: intercepted before forwarding. With a single pane there
+        // is no right neighbor, so focus stays (no wrap) and no bytes reach the
+        // pane runtime.
+        app.handle_key(TerminalKey::new(KeyCode::Char('l'), KeyModifiers::CONTROL))
+            .await;
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(focused));
+        assert!(
+            rx.try_recv().is_err(),
+            "bound ctrl+l must not reach the pane"
+        );
+
+        // Unbind ctrl+hjkl and drive ctrl+h: it now forwards as backspace.
+        app.state.keybinds.focus_pane_left = crate::config::ActionKeybinds::default();
+        app.state.keybinds.focus_pane_down = crate::config::ActionKeybinds::default();
+        app.state.keybinds.focus_pane_up = crate::config::ActionKeybinds::default();
+        app.state.keybinds.focus_pane_right = crate::config::ActionKeybinds::default();
+        app.handle_key(TerminalKey::new(KeyCode::Char('h'), KeyModifiers::CONTROL))
+            .await;
+        assert_eq!(
+            rx.recv()
+                .await
+                .expect("unbound ctrl+h forwards as backspace"),
+            bytes::Bytes::from_static(b"\x08"),
+        );
     }
 
     #[test]
@@ -2577,6 +2902,67 @@ last_pane = "prefix+tab"
         );
 
         assert_eq!(pane_action, Some(NavigateAction::LastPane));
+    }
+
+    #[test]
+    fn prefix_l_and_shift_l_map_to_last_agent_and_workspace() {
+        let config: Config = toml::from_str(
+            r#"
+[keys]
+focus_pane_right = ""
+swap_pane_right = ""
+last_agent = "prefix+l"
+last_workspace = "prefix+shift+l"
+"#,
+        )
+        .unwrap();
+        let mut state = state_with_workspaces(&["test"]);
+        state.keybinds = config.keybinds();
+
+        assert_eq!(
+            action_for_key(
+                &state,
+                TerminalKey::new(KeyCode::Char('l'), KeyModifiers::empty()),
+                BindingDispatch::Prefix,
+            ),
+            Some(NavigateAction::LastAgent)
+        );
+        assert_eq!(
+            action_for_key(
+                &state,
+                TerminalKey::new(KeyCode::Char('l'), KeyModifiers::SHIFT),
+                BindingDispatch::Prefix,
+            ),
+            Some(NavigateAction::LastWorkspace)
+        );
+    }
+
+    #[test]
+    fn prefix_z_remains_zoom_when_leap_is_bound_to_f() {
+        let config: Config = toml::from_str(
+            r#"
+[[keys.command]]
+key = "prefix+f"
+type = "plugin_action"
+command = "RooseveltAdvisors.herdr-leap.open"
+"#,
+        )
+        .unwrap();
+        let mut state = state_with_workspaces(&["test"]);
+        state.keybinds = config.keybinds();
+        let z = TerminalKey::new(KeyCode::Char('z'), KeyModifiers::empty());
+
+        assert_eq!(
+            action_for_key(&state, z, BindingDispatch::Prefix),
+            Some(NavigateAction::Zoom)
+        );
+        assert!(command_for_key(&state, z, BindingDispatch::Prefix).is_none());
+        assert!(command_for_key(
+            &state,
+            TerminalKey::new(KeyCode::Char('f'), KeyModifiers::empty()),
+            BindingDispatch::Prefix,
+        )
+        .is_some());
     }
 
     #[test]
@@ -3319,6 +3705,79 @@ navigate_pane_down = "ctrl+j"
         }
     }
 
+    #[tokio::test]
+    async fn edit_scrollback_source_and_command_context_use_visible_retained_scratch() {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &Config::default(),
+            true,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        let mut workspace = Workspace::test_new("test");
+        let root_pane = workspace.tabs[0].root_pane;
+        workspace.tabs[0].runtimes.insert(
+            root_pane,
+            crate::terminal::TerminalRuntime::test_with_scrollback_bytes(
+                40,
+                5,
+                4096,
+                b"TILED_SCROLLBACK_ONLY\n",
+            ),
+        );
+        app.state.workspaces = vec![workspace];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+        let (popup_pane_id, _terminal_id) = app.install_test_popup_runtime(
+            crate::terminal::TerminalRuntime::test_with_scrollback_bytes(
+                40,
+                5,
+                4096,
+                b"FLOAX_SCROLLBACK_ONLY\n",
+            ),
+        );
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: app.state.workspaces[0].id.clone(),
+                plugin_id: "RooseveltAdvisors.herdr-floax".into(),
+                action_id: "floax".into(),
+            },
+            Some(root_pane),
+        );
+
+        let effective_pane_id = app
+            .state
+            .effective_focused_pane_id()
+            .expect("effective pane");
+        let scrollback = app
+            .state
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, effective_pane_id)
+            .expect("effective runtime")
+            .recent_text(usize::MAX);
+        let (env, _cwd) = app.custom_command_env();
+        let env = env.into_iter().collect::<std::collections::HashMap<_, _>>();
+
+        assert_eq!(effective_pane_id, popup_pane_id);
+        assert!(
+            scrollback.contains("FLOAX_SCROLLBACK_ONLY"),
+            "effective scrollback was {scrollback:?}"
+        );
+        assert!(!scrollback.contains("TILED_SCROLLBACK_ONLY"));
+        assert_eq!(
+            env.get("HERDR_ACTIVE_PANE_ID").map(String::as_str),
+            app.public_visible_retained_scratch_id().as_deref()
+        );
+        assert_eq!(
+            env.get("HERDR_ACTIVE_PANE_CWD").map(String::as_str),
+            Some("/popup")
+        );
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), Some(root_pane));
+        assert!(app.state.popup_pane.is_some());
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn edit_scrollback_key_opens_focused_runtime_scrollback_in_editor_pane() {
@@ -3379,6 +3838,62 @@ navigate_pane_down = "ctrl+j"
             "scrollback editor should launch through argv overlay path"
         );
 
+        let _ = std::fs::remove_file(output_path);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn edit_scrollback_reads_retained_scratch_before_hiding_it_for_editor() {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &Config::default(),
+            true,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        app.state.workspaces = vec![Workspace::test_new("floax")];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+        let (runtime, _input_rx) =
+            crate::terminal::TerminalRuntime::test_with_channel_and_scrollback_bytes(
+                80,
+                24,
+                4096,
+                b"floax scrollback marker\r\n",
+                8,
+            );
+        let (_pane_id, _terminal_id) = app.install_test_popup_runtime(runtime);
+        let retained_key = crate::app::state::RetainedScratchKey {
+            workspace_id: app.state.workspaces[0].id.clone(),
+            plugin_id: "test.floax".into(),
+            action_id: "toggle".into(),
+        };
+        app.mark_test_popup_retained(retained_key.clone(), None);
+
+        let output_path = unique_temp_path("edit-retained-scrollback");
+        let previous_editor = std::env::var_os("EDITOR");
+        std::env::set_var(
+            "EDITOR",
+            format!("sh -c 'cp \"$1\" {}' sh", output_path.display()),
+        );
+        let result = app.open_focused_scrollback_in_editor();
+        match previous_editor {
+            Some(value) => std::env::set_var("EDITOR", value),
+            None => std::env::remove_var("EDITOR"),
+        }
+        result.expect("retained scrollback editor should open");
+
+        let content = wait_for_file(&output_path);
+        assert!(content.contains("floax scrollback marker"));
+        assert!(app.state.popup_pane.is_none());
+        assert!(app.state.retained_scratches.contains_key(&retained_key));
+
+        for (_, runtime) in app.terminal_runtimes.drain() {
+            runtime.shutdown();
+        }
         let _ = std::fs::remove_file(output_path);
     }
 

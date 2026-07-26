@@ -338,6 +338,12 @@
           "description": "Select the next workspace. Unset by default."
         },
         {
+          "key": "keys.last_workspace",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Toggle back to the last selected workspace. Unset by default."
+        },
+        {
           "key": "keys.previous_agent",
           "type": "keybinding",
           "default": "unset",
@@ -348,6 +354,18 @@
           "type": "keybinding",
           "default": "unset",
           "description": "Focus the next agent shown in the agent panel. Unset by default."
+        },
+        {
+          "key": "keys.last_agent",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Toggle back to the last selected agent. Unset by default."
+        },
+        {
+          "key": "keys.next_agent_in_workspace",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Focus the next agent in the active workspace, following the current agent-panel order. Unset by default."
         },
         {
           "key": "keys.focus_agent",
@@ -675,6 +693,12 @@
           "type": "boolean",
           "default": "false",
           "description": "Hide the tab row when the workspace has one tab."
+        },
+        {
+          "key": "ui.prefix_hint_keys",
+          "type": "list of key names",
+          "default": "[]",
+          "description": "Prefix-key right-hand sides to show as compact hints while prefix mode is active. Each entry resolves against the active built-in and [[keys.command]] bindings; unknown or unbound entries are ignored."
         },
         {
           "key": "ui.agent_panel_sort",

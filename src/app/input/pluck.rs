@@ -1,3 +1,4 @@
+// Pluck hint behavior modeled on tmux (c) Nicholas Marriott and contributors, ISC license.
 use std::{collections::HashMap, sync::OnceLock};
 
 use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
@@ -62,7 +63,15 @@ impl App {
         {
             self.state.request_clipboard_write = Some(text.into_bytes());
             self.state.exit_pluck();
-            self.dispatch_pending_clipboard_write();
+            if let Some(content) = self.state.request_clipboard_write.take() {
+                if self
+                    .event_tx
+                    .try_send(crate::events::AppEvent::ClipboardWrite { content })
+                    .is_err()
+                {
+                    tracing::warn!("failed to queue clipboard write event");
+                }
+            }
         } else if !pluck
             .matches
             .iter()

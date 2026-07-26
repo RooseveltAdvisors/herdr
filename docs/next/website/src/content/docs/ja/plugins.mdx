@@ -285,6 +285,50 @@ Windows クライアントは名前付きパイプに接続します。`HERDR_BI
 [CLI リファレンス](/ja/docs/cli-reference/)、生のリクエスト形式は
 [ソケット API](/ja/docs/socket-api/)を参照してください。
 
+## 保持されるスクラッチシェル
+
+アクションは、狭い保持スクラッチ機能を要求できます:
+
+```toml
+[[actions]]
+id = "toggle"
+title = "Toggle floating scratch"
+contexts = ["workspace"]
+retained_scratch = true
+command = ["sh", "toggle.sh"]
+```
+
+そのアクションコマンドは、注入されたプラグイン、アクション、ワークスペースの
+識別情報を使い、任意のシェルコマンドを受け取らずに切り替えられます:
+
+```sh
+exec "$HERDR_BIN_PATH" plugin scratch toggle --width 80% --height 80%
+```
+
+Herdr は、インストール済みで有効なアクションが
+`retained_scratch = true` を宣言していることを検証します。各
+`(workspace, plugin, action)` は 1 つの対話型シェル PTY を所有します。
+toggle はフォーカス中ペインの cwd から作成して表示し、PTY を止めずに隠し、
+後で同じターミナル状態を再表示します。ワークスペースを切り替えると自動的に
+隠れ、シェルが終了すると所有スロットは消えます。次の toggle は新しいシェル
+を開始します。表示できるポップアップ面はセッション全体で 1 つだけです。
+保持スクラッチはランタイム専用で、Herdr の再起動後には復元されません。
+
+表示中のスクラッチは有効なプラグインソースになり、一時的な
+`<workspace>:scratch-<id>` 識別子を受け取ります。視覚ツールはその識別子を
+`pane.current`、`pane.get`、`pane.layout`、`pane.process_info`、`pane.read`、
+`pane.copy_mode_jump` で使えますが、`pane.list`、永続化、Agent API、ペインの
+ライフサイクルイベントには追加されません。コピーモードは表示中のスクラッチ上
+に残ります。設定などの chrome モードでは自動的に隠れ、スクロールバック編集は
+まずスクラッチを取り込んでからエディタオーバーレイのために隠します。
+
+この機能は `placement = "popup"` とは別物です。既存の popup ペインは一度きりの
+コマンドのままです: `popup.close` はそれらを停止し、プレフィックス入力は変更
+せず転送されます。保持スクラッチがポップアップスロットを所有している間に
+プラグイン popup ツールが開かれると、Herdr はそのツールを一時的な zoomed
+オーバーレイとして実行します。オーバーレイはスクラッチを呼び出しコンテキスト
+として受け取り、PTY を止めずに視覚的に覆い、終了時に再表示します。
+
 ## ペイン
 
 マニフェストのペイン `placement` のデフォルトは `overlay` で、アクティブなペインの

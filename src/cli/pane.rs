@@ -1,5 +1,5 @@
 use crate::api::schema::{
-    Method, OutputMatch, PaneCurrentParams, PaneDirection, PaneEdgesParams,
+    Method, OutputMatch, PaneCopyModeJumpParams, PaneCurrentParams, PaneDirection, PaneEdgesParams,
     PaneFocusDirectionParams, PaneLayoutParams, PaneListParams, PaneMoveDestination,
     PaneMoveParams, PaneNeighborParams, PaneProcessInfoParams, PaneReadParams,
     PaneReleaseAgentParams, PaneRenameParams, PaneReportAgentParams, PaneReportAgentSessionParams,
@@ -26,6 +26,7 @@ pub(super) fn run_pane_command(args: &[String]) -> std::io::Result<i32> {
         "resize" => pane_resize(&args[1..]),
         "zoom" => pane_zoom(&args[1..]),
         "read" => pane_read(&args[1..]),
+        "copy-mode-jump" => pane_copy_mode_jump(&args[1..]),
         "rename" => pane_rename(&args[1..]),
         "split" => pane_split(&args[1..]),
         "swap" => pane_swap(&args[1..]),
@@ -442,7 +443,7 @@ fn pane_rename(args: &[String]) -> std::io::Result<i32> {
 
 fn pane_read(args: &[String]) -> std::io::Result<i32> {
     let Some(raw_pane_id) = args.first() else {
-        eprintln!("usage: herdr pane read <pane_id> [--source visible|recent|recent-unwrapped] [--lines N] [--format text|ansi] [--ansi]");
+        eprintln!("usage: herdr pane read <pane_id> [--source visible|recent|recent-unwrapped] [--lines N] [--format text|ansi] [--ansi] [--json]");
         return Ok(2);
     };
 
@@ -451,6 +452,7 @@ fn pane_read(args: &[String]) -> std::io::Result<i32> {
     let mut lines = None;
     let mut format = ReadFormat::Text;
     let mut strip_ansi = true;
+    let mut json = false;
 
     let mut index = 1;
     while index < args.len() {
@@ -488,6 +490,10 @@ fn pane_read(args: &[String]) -> std::io::Result<i32> {
                 strip_ansi = false;
                 index += 1;
             }
+            "--json" => {
+                json = true;
+                index += 1;
+            }
             other => {
                 eprintln!("unknown option: {other}");
                 return Ok(2);
@@ -506,7 +512,83 @@ fn pane_read(args: &[String]) -> std::io::Result<i32> {
         }),
     })?;
 
+    if json {
+        return super::print_response(&response);
+    }
     super::print_read_response(&response)
+}
+
+fn pane_copy_mode_jump(args: &[String]) -> std::io::Result<i32> {
+    let params = match parse_pane_copy_mode_jump_args(args) {
+        Ok(params) => params,
+        Err(message) => {
+            eprintln!("{message}");
+            return Ok(2);
+        }
+    };
+
+    super::print_response(&super::send_request(&Request {
+        id: "cli:pane:copy_mode_jump".into(),
+        method: Method::PaneCopyModeJump(params),
+    })?)
+}
+
+fn parse_pane_copy_mode_jump_args(args: &[String]) -> Result<PaneCopyModeJumpParams, String> {
+    let Some(raw_pane_id) = args.first() else {
+        return Err("usage: herdr pane copy-mode-jump <pane_id> --viewport-row N --viewport-col N --revision N --offset-from-bottom N".into());
+    };
+    let pane_id = super::normalize_pane_id(raw_pane_id);
+    let mut viewport_row = None;
+    let mut viewport_col = None;
+    let mut revision = None;
+    let mut offset_from_bottom = None;
+    let mut index = 1;
+    while index < args.len() {
+        let flag = args[index].as_str();
+        let Some(value) = args.get(index + 1) else {
+            return Err(format!("missing value for {flag}"));
+        };
+        match flag {
+            "--viewport-row" => {
+                viewport_row = Some(
+                    value
+                        .parse::<u16>()
+                        .map_err(|_| format!("invalid value for --viewport-row: {value}"))?,
+                );
+            }
+            "--viewport-col" => {
+                viewport_col = Some(
+                    value
+                        .parse::<u16>()
+                        .map_err(|_| format!("invalid value for --viewport-col: {value}"))?,
+                );
+            }
+            "--revision" => {
+                revision = Some(
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| format!("invalid value for --revision: {value}"))?,
+                );
+            }
+            "--offset-from-bottom" => {
+                offset_from_bottom = Some(
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| format!("invalid value for --offset-from-bottom: {value}"))?,
+                );
+            }
+            other => return Err(format!("unknown option: {other}")),
+        }
+        index += 2;
+    }
+
+    Ok(PaneCopyModeJumpParams {
+        pane_id,
+        viewport_row: viewport_row.ok_or("missing required --viewport-row")?,
+        viewport_col: viewport_col.ok_or("missing required --viewport-col")?,
+        revision: revision.ok_or("missing required --revision")?,
+        offset_from_bottom: offset_from_bottom.ok_or("missing required --offset-from-bottom")?,
+    })
 }
 
 fn pane_split(args: &[String]) -> std::io::Result<i32> {
@@ -1497,7 +1579,8 @@ fn print_pane_help() {
     );
     eprintln!("  herdr pane zoom [<pane_id>|--pane ID|--current] [--toggle|--on|--off]");
     eprintln!("  herdr pane rename <pane_id> <label>|--clear");
-    eprintln!("  herdr pane read <pane_id> [--source visible|recent|recent-unwrapped] [--lines N] [--format text|ansi] [--ansi]");
+    eprintln!("  herdr pane read <pane_id> [--source visible|recent|recent-unwrapped] [--lines N] [--format text|ansi] [--ansi] [--json]");
+    eprintln!("  herdr pane copy-mode-jump <pane_id> --viewport-row N --viewport-col N --revision N --offset-from-bottom N");
     eprintln!(
         "  herdr pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--focus] [--no-focus]"
     );
@@ -1723,6 +1806,44 @@ mod tests {
         let err = parse_pane_zoom_args(&args(&["--on", "--off"])).unwrap_err();
 
         assert!(err.contains("provide only one"));
+    }
+
+    #[test]
+    fn parse_pane_copy_mode_jump_args_keeps_cell_and_viewport_identity() {
+        let params = parse_pane_copy_mode_jump_args(&args(&[
+            "issue-1",
+            "--viewport-row",
+            "7",
+            "--viewport-col",
+            "12",
+            "--revision",
+            "42",
+            "--offset-from-bottom",
+            "3",
+        ]))
+        .unwrap();
+
+        assert_eq!(params.pane_id, "issue-1");
+        assert_eq!(params.viewport_row, 7);
+        assert_eq!(params.viewport_col, 12);
+        assert_eq!(params.revision, 42);
+        assert_eq!(params.offset_from_bottom, 3);
+    }
+
+    #[test]
+    fn parse_pane_copy_mode_jump_args_requires_complete_snapshot() {
+        let err = parse_pane_copy_mode_jump_args(&args(&[
+            "issue-1",
+            "--viewport-row",
+            "7",
+            "--viewport-col",
+            "12",
+            "--revision",
+            "42",
+        ]))
+        .unwrap_err();
+
+        assert_eq!(err, "missing required --offset-from-bottom");
     }
 
     #[test]

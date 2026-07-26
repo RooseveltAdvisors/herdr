@@ -11,10 +11,17 @@ impl App {
     pub(super) fn open_plugin_popup_pane(
         &mut self,
         id: String,
-        params: PluginPaneOpenParams,
+        mut params: PluginPaneOpenParams,
         plugin: &InstalledPluginInfo,
         pane: PluginManifestPane,
     ) -> String {
+        if self.popup_is_retained_scratch() {
+            // A retained scratch is the source pane, not disposable popup chrome. Run popup-style
+            // session tools as overlays so they can read the scratch without replacing it.
+            params.width = None;
+            params.height = None;
+            return self.open_plugin_overlay_pane(id, params, plugin, pane);
+        }
         let context = self.current_plugin_context("plugin-pane");
         let extra_env =
             match self.plugin_pane_launch_env(plugin, &pane.id, params.env.clone(), &context) {

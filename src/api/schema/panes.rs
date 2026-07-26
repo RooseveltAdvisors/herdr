@@ -249,6 +249,19 @@ pub struct PaneSendInputParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PaneCopyModeJumpParams {
+    pub pane_id: String,
+    /// Zero-based visual row in the pane's visible terminal viewport.
+    pub viewport_row: u16,
+    /// Zero-based terminal cell column, not a byte or Unicode scalar index.
+    pub viewport_col: u16,
+    /// Content revision returned by the `pane.read` used to choose the cell.
+    pub revision: u64,
+    /// Scroll offset returned by `pane.get` for the viewport that was read.
+    pub offset_from_bottom: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PaneReadParams {
     pub pane_id: String,
     pub source: ReadSource,

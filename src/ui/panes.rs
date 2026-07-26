@@ -405,6 +405,9 @@ pub(super) fn render_popup_pane(
     frame: &mut Frame,
     area: Rect,
 ) {
+    if app.retained_scratch_is_obscured_by_plugin_pane() {
+        return;
+    }
     let Some(popup) = app.popup_pane.as_ref() else {
         return;
     };
@@ -426,7 +429,62 @@ pub(super) fn render_popup_pane(
         .style(Style::default().bg(app.palette.panel_bg));
     frame.render_widget(Clear, outer);
     frame.render_widget(block, outer);
-    rt.render(frame, inner, !pane_is_scrolled_back(rt));
+    rt.render(
+        frame,
+        inner,
+        app.mode == Mode::Terminal && !pane_is_scrolled_back(rt),
+    );
+
+    let info = PaneInfo {
+        id: popup.pane_id,
+        rect: outer,
+        inner_rect: inner,
+        scrollbar_rect: None,
+        borders: Borders::ALL,
+        is_focused: true,
+    };
+    let popup_copy_mode = app.mode == Mode::Copy
+        && app
+            .copy_mode
+            .as_ref()
+            .is_some_and(|copy_mode| copy_mode.pane_id == popup.pane_id);
+    let (copy_search_top, copy_search_bottom, copy_search_matches) = if popup_copy_mode {
+        validated_copy_mode_search_matches(app, &info, rt)
+    } else {
+        (0, 0, Vec::new())
+    };
+    if popup_copy_mode {
+        render_copy_mode_search_highlights(
+            app,
+            frame,
+            &info,
+            copy_search_top,
+            copy_search_bottom,
+            &copy_search_matches,
+            false,
+        );
+    }
+    render_selection_highlight(
+        &app.selection,
+        frame,
+        popup.pane_id,
+        inner,
+        rt.scroll_metrics(),
+        &app.palette,
+        app.host_terminal_theme,
+    );
+    if popup_copy_mode {
+        render_copy_mode_search_highlights(
+            app,
+            frame,
+            &info,
+            copy_search_top,
+            copy_search_bottom,
+            &copy_search_matches,
+            true,
+        );
+        render_copy_mode_cursor(app, frame, &info);
+    }
 }
 
 #[derive(Clone, Copy, Default)]

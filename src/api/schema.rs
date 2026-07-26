@@ -171,6 +171,8 @@ pub enum Method {
     PaneSendInput(PaneSendInputParams),
     #[serde(rename = "pane.read")]
     PaneRead(PaneReadParams),
+    #[serde(rename = "pane.copy_mode_jump")]
+    PaneCopyModeJump(PaneCopyModeJumpParams),
     #[serde(rename = "pane.graphics.set")]
     PaneGraphicsSet(PaneGraphicsSetParams),
     #[serde(rename = "pane.graphics.clear")]
@@ -227,6 +229,8 @@ pub enum Method {
     PluginActionList(PluginActionListParams),
     #[serde(rename = "plugin.action.invoke")]
     PluginActionInvoke(PluginActionInvokeParams),
+    #[serde(rename = "plugin.scratch.toggle")]
+    PluginScratchToggle(PluginScratchToggleParams),
     #[serde(rename = "plugin.log.list")]
     PluginLogList(PluginLogListParams),
     #[serde(rename = "plugin.pane.open")]

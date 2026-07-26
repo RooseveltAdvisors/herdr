@@ -8,6 +8,10 @@ use super::panes::PaneInfo;
 use super::workspaces::WorkspaceWorktreeInfo;
 use crate::popup_size::PopupSize;
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PluginLinkParams {
     pub path: String,
@@ -248,6 +252,9 @@ pub struct PluginManifestAction {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contexts: Vec<PluginActionContext>,
+    /// Permit this action to toggle its workspace-local retained scratch shell.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub retained_scratch: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platforms: Option<Vec<PluginPlatform>>,
     pub command: Vec<String>,
@@ -403,6 +410,8 @@ pub struct PluginActionInfo {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contexts: Vec<PluginActionContext>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub retained_scratch: bool,
     pub command: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platforms: Option<Vec<PluginPlatform>>,
@@ -412,6 +421,24 @@ impl PluginActionInfo {
     pub fn qualified_id(&self) -> String {
         format!("{}.{}", self.plugin_id, self.action_id)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginScratchToggleParams {
+    pub plugin_id: String,
+    pub action_id: String,
+    pub workspace_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<PopupSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<PopupSize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RetainedScratchVisibility {
+    Visible,
+    Hidden,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

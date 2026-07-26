@@ -2401,6 +2401,47 @@
           ],
           "type": "object"
         },
+        "PaneCopyModeJumpParams": {
+          "properties": {
+            "offset_from_bottom": {
+              "description": "Scroll offset returned by `pane.get` for the viewport that was read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "revision": {
+              "description": "Content revision returned by the `pane.read` used to choose the cell.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "viewport_col": {
+              "description": "Zero-based terminal cell column, not a byte or Unicode scalar index.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "viewport_row": {
+              "description": "Zero-based visual row in the pane's visible terminal viewport.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "pane_id",
+            "viewport_row",
+            "viewport_col",
+            "revision",
+            "offset_from_bottom"
+          ],
+          "type": "object"
+        },
         "PaneCurrentParams": {
           "properties": {
             "caller_pane_id": {
@@ -3487,6 +3528,45 @@
             "zoomed"
           ],
           "type": "string"
+        },
+        "PluginScratchToggleParams": {
+          "properties": {
+            "action_id": {
+              "type": "string"
+            },
+            "height": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/PopupSize"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "plugin_id": {
+              "type": "string"
+            },
+            "width": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/PopupSize"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "plugin_id",
+            "action_id",
+            "workspace_id"
+          ],
+          "type": "object"
         },
         "PluginSetEnabledParams": {
           "properties": {
@@ -5408,6 +5488,22 @@
         {
           "properties": {
             "method": {
+              "const": "pane.copy_mode_jump",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PaneCopyModeJumpParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "pane.graphics.set",
               "type": "string"
             },
@@ -5749,6 +5845,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/PluginActionInvokeParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "plugin.scratch.toggle",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PluginScratchToggleParams"
             }
           },
           "required": [
@@ -8020,6 +8132,9 @@
             "plugin_id": {
               "type": "string"
             },
+            "retained_scratch": {
+              "type": "boolean"
+            },
             "title": {
               "type": "string"
             }
@@ -8251,6 +8366,10 @@
                 "array",
                 "null"
               ]
+            },
+            "retained_scratch": {
+              "description": "Permit this action to toggle its workspace-local retained scratch shell.",
+              "type": "boolean"
             },
             "title": {
               "type": "string"
@@ -9192,6 +9311,48 @@
             },
             {
               "properties": {
+                "offset_from_bottom": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "pane_id": {
+                  "type": "string"
+                },
+                "revision": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": {
+                  "const": "pane_copy_mode_jump",
+                  "type": "string"
+                },
+                "viewport_col": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "viewport_row": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "type",
+                "pane_id",
+                "viewport_row",
+                "viewport_col",
+                "revision",
+                "offset_from_bottom"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "cell_height_px": {
                   "format": "uint32",
                   "minimum": 0,
@@ -9552,6 +9713,38 @@
             },
             {
               "properties": {
+                "action_id": {
+                  "type": "string"
+                },
+                "created": {
+                  "type": "boolean"
+                },
+                "plugin_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "$ref": "#/schemas/success_response/$defs/RetainedScratchVisibility"
+                },
+                "type": {
+                  "const": "plugin_scratch_toggled",
+                  "type": "string"
+                },
+                "workspace_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "plugin_id",
+                "action_id",
+                "workspace_id",
+                "state",
+                "created"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "logs": {
                   "items": {
                     "$ref": "#/schemas/success_response/$defs/PluginCommandLogInfo"
@@ -9653,6 +9846,13 @@
               "type": "object"
             }
           ]
+        },
+        "RetainedScratchVisibility": {
+          "enum": [
+            "visible",
+            "hidden"
+          ],
+          "type": "string"
         },
         "ServerCapabilities": {
           "properties": {

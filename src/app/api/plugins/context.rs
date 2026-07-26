@@ -307,9 +307,15 @@ impl App {
         let tab_idx = ws.active_tab_index();
         let tab_id = self.public_tab_id(ws_idx, tab_idx);
         let tab_label = ws.tab_display_name(tab_idx);
-        let focused_pane = ws
-            .focused_pane_id()
-            .and_then(|pane_id| self.pane_info(ws_idx, pane_id));
+        let focused_pane = if self.state.active == Some(ws_idx) {
+            self.visible_retained_scratch_pane_info().or_else(|| {
+                ws.focused_pane_id()
+                    .and_then(|pane_id| self.pane_info(ws_idx, pane_id))
+            })
+        } else {
+            ws.focused_pane_id()
+                .and_then(|pane_id| self.pane_info(ws_idx, pane_id))
+        };
         self.plugin_context_from_parts(
             ws_idx,
             workspace,
@@ -357,10 +363,13 @@ impl App {
             .as_ref()
             .and_then(|pane| pane.cwd.clone())
             .or_else(|| Some(self.default_cwd_for_workspace(ws_idx).display().to_string()));
-        let selected_text = focused_pane
-            .as_ref()
-            .and_then(|pane| self.parse_pane_id(&pane.pane_id))
-            .and_then(|(_, pane_id)| self.selected_text_for_pane(pane_id));
+        let selected_text = focused_pane.as_ref().and_then(|pane| {
+            let pane_id = self
+                .parse_visible_retained_scratch_id(&pane.pane_id)
+                .or_else(|| self.parse_pane_id(&pane.pane_id))
+                .map(|(_, pane_id)| pane_id)?;
+            self.selected_text_for_pane(ws_idx, pane_id)
+        });
         PluginInvocationContext {
             workspace_id: Some(workspace.workspace_id),
             workspace_label: Some(workspace.label),
@@ -380,18 +389,17 @@ impl App {
         }
     }
 
-    fn selected_text_for_pane(&self, pane_id: crate::layout::PaneId) -> Option<String> {
+    fn selected_text_for_pane(
+        &self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+    ) -> Option<String> {
         let selection = self.state.selection.as_ref()?;
         if selection.pane_id != pane_id || !selection.is_visible() {
             return None;
         }
-        let terminal_id = self
-            .state
-            .workspaces
-            .iter()
-            .find_map(|workspace| workspace.terminal_id(pane_id))?;
-        self.terminal_runtimes
-            .get(terminal_id)
+        self.state
+            .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
             .and_then(|runtime| runtime.extract_selection(selection))
             .filter(|text| !text.is_empty())
     }
@@ -424,5 +432,91 @@ fn empty_plugin_context(correlation_id: &str) -> PluginInvocationContext {
         correlation_id: Some(correlation_id.to_string()),
         clicked_url: None,
         link_handler_id: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn visible_retained_scratch_is_the_focused_plugin_context_pane() {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &crate::config::Config::default(),
+            true,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        app.state.workspaces = vec![crate::workspace::Workspace::test_new("floax-context")];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        let tiled_pane_id = app.state.workspaces[0]
+            .focused_pane_id()
+            .expect("tiled pane");
+        let (popup_pane_id, _terminal_id) = app.install_test_popup_runtime(
+            crate::terminal::TerminalRuntime::test_with_screen_bytes(
+                37,
+                10,
+                b"FLOAX_CONTEXT_ONLY\r\n",
+            ),
+        );
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: app.state.workspaces[0].id.clone(),
+                plugin_id: "RooseveltAdvisors.herdr-floax".into(),
+                action_id: "floax".into(),
+            },
+            Some(tiled_pane_id),
+        );
+        let public_popup_id = app
+            .public_visible_retained_scratch_id()
+            .expect("retained scratch public id");
+
+        let context = app.current_plugin_context("floax-session-tools");
+
+        assert_eq!(
+            context.focused_pane_id.as_deref(),
+            Some(public_popup_id.as_str())
+        );
+        assert_eq!(context.focused_pane_cwd.as_deref(), Some("/popup"));
+        assert_eq!(app.state.effective_focused_pane_id(), Some(popup_pane_id));
+        assert_eq!(
+            app.state.workspaces[0].focused_pane_id(),
+            Some(tiled_pane_id)
+        );
+
+        app.state.selection = Some(crate::selection::Selection::range(
+            popup_pane_id,
+            0,
+            0,
+            4,
+            None,
+        ));
+        let selected_context = app.current_plugin_context("floax-selected-text");
+        assert_eq!(selected_context.selected_text.as_deref(), Some("FLOAX"));
+
+        let plugin_pane_id =
+            app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+        app.state.workspaces[0].tabs[0]
+            .layout
+            .focus_pane(plugin_pane_id);
+        app.state.plugin_panes.insert(
+            plugin_pane_id,
+            crate::app::state::PluginPaneRecord {
+                plugin_id: "RooseveltAdvisors.herdr-leap".into(),
+                entrypoint: "leap".into(),
+            },
+        );
+
+        assert!(app.state.retained_scratch_is_obscured_by_plugin_pane());
+        assert!(app.state.popup_pane.is_some());
+        let tool_context = app.current_plugin_context("floax-tool-overlay");
+        assert_eq!(
+            tool_context.focused_pane_id.as_deref(),
+            Some(public_popup_id.as_str())
+        );
     }
 }

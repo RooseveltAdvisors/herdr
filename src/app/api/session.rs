@@ -22,10 +22,7 @@ impl App {
             let ws = self.state.workspaces.get(ws_idx)?;
             self.public_tab_id(ws_idx, ws.active_tab)
         });
-        let focused_pane_id = self.state.active.and_then(|ws_idx| {
-            let ws = self.state.workspaces.get(ws_idx)?;
-            self.public_pane_id(ws_idx, ws.focused_pane_id()?)
-        });
+        let focused_pane_id = self.public_session_focused_pane_id();
 
         let mut workspaces = Vec::new();
         let mut tabs = Vec::new();
@@ -36,7 +33,7 @@ impl App {
                 if let Some(tab) = self.tab_info(ws_idx, tab_idx) {
                     tabs.push(tab);
                 }
-                if let Some(layout) = self.pane_layout_snapshot(ws_idx, tab_idx) {
+                if let Some(layout) = self.session_surface_layout_snapshot(ws_idx, tab_idx) {
                     layouts.push(layout);
                 }
             }
@@ -50,10 +47,25 @@ impl App {
             focused_pane_id,
             workspaces,
             tabs,
-            panes: self.collect_panes_for_workspace(None).unwrap_or_default(),
+            panes: self.session_surface_panes(),
             layouts,
             agents: self.collect_agent_infos(),
         }
+    }
+
+    fn session_surface_panes(&self) -> Vec<crate::api::schema::PaneInfo> {
+        let mut panes = self.collect_panes_for_workspace(None).unwrap_or_default();
+        if self.state.visible_retained_scratch().is_some()
+            && !self.state.retained_scratch_is_obscured_by_plugin_pane()
+        {
+            if let Some(scratch) = self.visible_retained_scratch_pane_info() {
+                for pane in &mut panes {
+                    pane.focused = false;
+                }
+                panes.push(scratch);
+            }
+        }
+        panes
     }
 }
 

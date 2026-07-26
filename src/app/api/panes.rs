@@ -1,8 +1,8 @@
 use bytes::Bytes;
 
 use crate::api::schema::{
-    EventData, EventEnvelope, EventKind, PaneClearAgentAuthorityParams, PaneCurrentParams,
-    PaneDirection, PaneEdgesParams, PaneEdgesResult, PaneFocusDirectionParams,
+    EventData, EventEnvelope, EventKind, PaneClearAgentAuthorityParams, PaneCopyModeJumpParams,
+    PaneCurrentParams, PaneDirection, PaneEdgesParams, PaneEdgesResult, PaneFocusDirectionParams,
     PaneFocusDirectionReason, PaneFocusDirectionResult, PaneInfo, PaneLayoutPane, PaneLayoutParams,
     PaneLayoutRect, PaneLayoutSnapshot, PaneLayoutSplit, PaneListParams, PaneMoveDestination,
     PaneMoveParams, PaneMoveReason, PaneMoveResult, PaneNeighborParams, PaneNeighborResult,
@@ -130,6 +130,21 @@ impl App {
     }
 
     pub(super) fn handle_pane_current(&mut self, id: String, params: PaneCurrentParams) -> String {
+        let retained_target = params
+            .caller_pane_id
+            .as_deref()
+            .map_or_else(
+                || {
+                    self.state.visible_retained_scratch().is_some()
+                        && !self.state.retained_scratch_is_obscured_by_plugin_pane()
+                },
+                |pane_id| self.parse_visible_retained_scratch_id(pane_id).is_some(),
+            )
+            .then(|| self.visible_retained_scratch_pane_info())
+            .flatten();
+        if let Some(pane) = retained_target {
+            return encode_success(id, ResponseResult::PaneCurrent { pane });
+        }
         let target = match params.caller_pane_id.as_deref() {
             Some(caller_pane_id) => self.parse_pane_id(caller_pane_id),
             None => self.resolve_optional_pane(None),
@@ -145,6 +160,15 @@ impl App {
     }
 
     pub(super) fn handle_pane_get(&mut self, id: String, target: PaneTarget) -> String {
+        if self
+            .parse_visible_retained_scratch_id(&target.pane_id)
+            .is_some()
+        {
+            let Some(pane) = self.visible_retained_scratch_pane_info() else {
+                return pane_not_found(id, &target.pane_id);
+            };
+            return encode_success(id, ResponseResult::PaneInfo { pane });
+        }
         let Some((ws_idx, pane_id)) = self.parse_pane_id(&target.pane_id) else {
             return pane_not_found(id, &target.pane_id);
         };
@@ -156,6 +180,15 @@ impl App {
     }
 
     pub(super) fn handle_pane_focus(&mut self, id: String, target: PaneTarget) -> String {
+        if self
+            .parse_visible_retained_scratch_id(&target.pane_id)
+            .is_some()
+        {
+            let Some(pane) = self.visible_retained_scratch_pane_info() else {
+                return pane_not_found(id, &target.pane_id);
+            };
+            return encode_success(id, ResponseResult::PaneInfo { pane });
+        }
         let Some((ws_idx, pane_id)) = self.parse_pane_id(&target.pane_id) else {
             return pane_not_found(id, &target.pane_id);
         };
@@ -174,6 +207,25 @@ impl App {
     }
 
     pub(super) fn handle_pane_layout(&mut self, id: String, params: PaneLayoutParams) -> String {
+        let targets_retained_scratch = params.pane_id.as_deref().map_or_else(
+            || {
+                self.state.active.is_some_and(|ws_idx| {
+                    self.state.workspaces.get(ws_idx).is_some_and(|workspace| {
+                        self.projects_visible_retained_scratch_layout(
+                            ws_idx,
+                            workspace.active_tab_index(),
+                        )
+                    })
+                })
+            },
+            |pane_id| self.parse_visible_retained_scratch_id(pane_id).is_some(),
+        );
+        if targets_retained_scratch {
+            let Some(layout) = self.visible_retained_scratch_layout_snapshot() else {
+                return encode_error(id, "pane_layout_unavailable", "pane layout unavailable");
+            };
+            return encode_success(id, ResponseResult::PaneLayout { layout });
+        }
         let Some((ws_idx, pane_id)) = self.resolve_optional_pane(params.pane_id.as_deref()) else {
             return encode_error(id, "pane_not_found", "pane not found");
         };
@@ -195,14 +247,36 @@ impl App {
         id: String,
         params: PaneProcessInfoParams,
     ) -> String {
-        let Some((ws_idx, pane_id)) = self.resolve_optional_pane(params.pane_id.as_deref()) else {
-            return encode_error(id, "pane_not_found", "pane not found");
-        };
-        let Some((runtime, _workspace_id)) = self.lookup_runtime(ws_idx, pane_id) else {
-            return encode_error(id, "pane_not_found", "pane not found");
-        };
-        let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) else {
-            return encode_error(id, "pane_not_found", "pane not found");
+        let retained_target = params.pane_id.as_deref().map_or_else(
+            || {
+                self.state.visible_retained_scratch().is_some()
+                    && !self.state.retained_scratch_is_obscured_by_plugin_pane()
+            },
+            |pane_id| self.parse_visible_retained_scratch_id(pane_id).is_some(),
+        );
+        let (runtime, public_pane_id) = if retained_target {
+            let Some(popup) = self.state.visible_retained_scratch() else {
+                return encode_error(id, "pane_not_found", "pane not found");
+            };
+            let Some(runtime) = self.terminal_runtimes.get(&popup.terminal_id) else {
+                return encode_error(id, "pane_not_found", "pane not found");
+            };
+            let Some(public_pane_id) = self.public_visible_retained_scratch_id() else {
+                return encode_error(id, "pane_not_found", "pane not found");
+            };
+            (runtime, public_pane_id)
+        } else {
+            let Some((ws_idx, pane_id)) = self.resolve_optional_pane(params.pane_id.as_deref())
+            else {
+                return encode_error(id, "pane_not_found", "pane not found");
+            };
+            let Some((runtime, _workspace_id)) = self.lookup_runtime(ws_idx, pane_id) else {
+                return encode_error(id, "pane_not_found", "pane not found");
+            };
+            let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) else {
+                return encode_error(id, "pane_not_found", "pane not found");
+            };
+            (runtime, public_pane_id)
         };
         let shell_pid = runtime.child_pid();
         let foreground_job = shell_pid.and_then(crate::detect::foreground_job);
@@ -832,6 +906,11 @@ impl App {
 
         let mut closed_workspace_id = None;
         if source_workspace_empty && cross_workspace {
+            let mut workspace_ids = std::collections::HashSet::new();
+            workspace_ids.insert(previous_workspace_id.clone());
+            self.state
+                .remove_retained_scratches_for_workspaces(&workspace_ids);
+            self.shutdown_detached_terminal_runtimes();
             self.state.workspaces.remove(source_ws_idx);
             closed_workspace_id = Some(previous_workspace_id.clone());
             if self.state.workspaces.is_empty() {
@@ -1161,7 +1240,145 @@ impl App {
         encode_success(id, ResponseResult::PaneInfo { pane })
     }
 
+    pub(super) fn handle_pane_copy_mode_jump(
+        &mut self,
+        id: String,
+        params: PaneCopyModeJumpParams,
+    ) -> String {
+        if self.state.mode != crate::app::Mode::Terminal {
+            return encode_error(
+                id,
+                "ui_busy",
+                "copy-mode jump can only run from the normal workspace view",
+            );
+        }
+        let retained_target = self
+            .parse_visible_retained_scratch_id(&params.pane_id)
+            .and_then(|(ws_idx, pane_id)| {
+                self.state
+                    .pane_inner_rect_by_id(pane_id)
+                    .map(|inner_rect| (ws_idx, pane_id, inner_rect, true))
+            });
+        let (ws_idx, pane_id, inner_rect, retained_scratch) = if let Some(target) = retained_target
+        {
+            target
+        } else {
+            let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
+                return pane_not_found(id, &params.pane_id);
+            };
+            let Some(inner_rect) = self.state.pane_inner_rect_by_id(pane_id) else {
+                return encode_error(
+                    id,
+                    "pane_not_visible",
+                    "copy-mode jump requires a pane in the visible tab",
+                );
+            };
+            (ws_idx, pane_id, inner_rect, false)
+        };
+        let Some(runtime) =
+            self.state
+                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+        else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        let revision = runtime.content_revision();
+        let Some(metrics) = runtime.scroll_metrics() else {
+            return encode_error(
+                id,
+                "pane_viewport_unavailable",
+                "pane viewport is unavailable",
+            );
+        };
+        if revision != params.revision
+            || u64::try_from(metrics.offset_from_bottom).ok() != Some(params.offset_from_bottom)
+            || runtime.content_revision() != revision
+        {
+            return encode_error(
+                id,
+                "stale_pane_viewport",
+                "pane content or scroll position changed after the viewport was read",
+            );
+        }
+        if usize::from(params.viewport_row) >= metrics.viewport_rows
+            || params.viewport_row >= inner_rect.height
+            || params.viewport_col >= inner_rect.width
+        {
+            return encode_error(
+                id,
+                "invalid_params",
+                "copy-mode jump target is outside the visible pane viewport",
+            );
+        }
+
+        if !retained_scratch {
+            if self.popup_is_retained_scratch() {
+                let _ = self.hide_retained_scratch();
+            }
+            self.state.focus_pane_in_workspace(ws_idx, pane_id);
+            self.state.mark_active_tab_seen();
+            self.state.settle_terminal_mode_after_focus();
+        }
+        if !self.state.jump_copy_mode_to_visible_cell(
+            &self.terminal_runtimes,
+            pane_id,
+            params.viewport_row,
+            params.viewport_col,
+        ) {
+            return encode_error(
+                id,
+                "pane_viewport_unavailable",
+                "pane viewport changed before copy mode could open",
+            );
+        }
+
+        encode_success(
+            id,
+            ResponseResult::PaneCopyModeJump {
+                pane_id: params.pane_id,
+                viewport_row: params.viewport_row,
+                viewport_col: params.viewport_col,
+                revision,
+                offset_from_bottom: params.offset_from_bottom,
+            },
+        )
+    }
+
     pub(super) fn handle_pane_read(&mut self, id: String, params: PaneReadParams) -> String {
+        if let Some((ws_idx, _pane_id)) = self.parse_visible_retained_scratch_id(&params.pane_id) {
+            let Some(popup) = self.state.visible_retained_scratch() else {
+                return pane_not_found(id, &params.pane_id);
+            };
+            let Some(runtime) = self.terminal_runtimes.get(&popup.terminal_id) else {
+                return pane_not_found(id, &params.pane_id);
+            };
+            let Some(tab_id) =
+                self.public_tab_id(ws_idx, self.state.workspaces[ws_idx].active_tab_index())
+            else {
+                return pane_not_found(id, &params.pane_id);
+            };
+            let revision = runtime.content_revision();
+            let snapshot = crate::app::api_helpers::read_terminal_snapshot(
+                runtime,
+                params.source,
+                params.format,
+                params.lines,
+            );
+            return encode_success(
+                id,
+                ResponseResult::PaneRead {
+                    read: PaneReadResult {
+                        pane_id: params.pane_id,
+                        workspace_id: self.public_workspace_id(ws_idx),
+                        tab_id,
+                        source: params.source,
+                        format: params.format,
+                        text: snapshot.text,
+                        revision,
+                        truncated: snapshot.truncated,
+                    },
+                },
+            );
+        }
         let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
@@ -1179,6 +1396,7 @@ impl App {
         else {
             return pane_not_found(id, &params.pane_id);
         };
+        let revision = pane.content_revision();
         let snapshot = crate::app::api_helpers::read_terminal_snapshot(
             pane,
             params.source,
@@ -1196,7 +1414,7 @@ impl App {
                     source: params.source,
                     format: params.format,
                     text: snapshot.text,
-                    revision: 0,
+                    revision,
                     truncated: snapshot.truncated,
                 },
             },
@@ -1357,21 +1575,9 @@ impl App {
         let Some(terminal) = self.state.terminals.get_mut(&terminal_id) else {
             return pane_not_found(id, &params.pane_id);
         };
-        if terminal.metadata_report_blocked_by_process_exit(
-            &source,
-            agent_label.as_deref(),
-            applies_to_source.as_deref(),
-        ) {
-            return encode_success(id, ResponseResult::Ok {});
-        }
         if !terminal.metadata_report_sequence_is_fresh(&source, params.seq) {
             return encode_success(id, ResponseResult::Ok {});
         }
-        let metadata_agent = crate::terminal::TerminalState::metadata_report_agent(
-            &source,
-            agent_label.as_deref(),
-            applies_to_source.as_deref(),
-        );
         if let Some(tokens) = tokens.as_ref() {
             if terminal.metadata_tokens.key_count_after_patch(tokens)
                 > MAX_METADATA_TOKEN_KEYS_PER_RESOURCE
@@ -1385,8 +1591,14 @@ impl App {
                 );
             }
         }
-        match terminal.accept_metadata_report(&source, params.seq, tokens.is_some(), metadata_agent)
-        {
+        match terminal.accept_metadata_report(
+            &source,
+            params.seq,
+            tokens.is_some(),
+            agent_label
+                .as_deref()
+                .and_then(crate::detect::parse_agent_label),
+        ) {
             Ok(true) => {}
             Ok(false) => return encode_success(id, ResponseResult::Ok {}),
             Err(()) => {
@@ -1478,10 +1690,7 @@ impl App {
         id: String,
         params: PaneSendTextParams,
     ) -> String {
-        let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
-            return pane_not_found(id, &params.pane_id);
-        };
-        let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
+        let Some(runtime) = self.api_pane_runtime(&params.pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
         if let Err(err) = runtime.try_send_bytes(Bytes::from(params.text)) {
@@ -1496,10 +1705,7 @@ impl App {
         id: String,
         params: PaneSendInputParams,
     ) -> String {
-        let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
-            return pane_not_found(id, &params.pane_id);
-        };
-        let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
+        let Some(runtime) = self.api_pane_runtime(&params.pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
         let bytes = match super::super::api_helpers::encode_api_input(
@@ -1594,10 +1800,7 @@ impl App {
         id: String,
         params: PaneSendKeysParams,
     ) -> String {
-        let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
-            return pane_not_found(id, &params.pane_id);
-        };
-        let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
+        let Some(runtime) = self.api_pane_runtime(&params.pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
         let encoded_keys = match encode_api_keys(runtime, &params.keys) {
@@ -1648,6 +1851,15 @@ fn pane_not_found(id: String, pane_id: &str) -> String {
 }
 
 impl App {
+    fn api_pane_runtime(&self, pane_id: &str) -> Option<&crate::terminal::TerminalRuntime> {
+        if self.parse_visible_retained_scratch_id(pane_id).is_some() {
+            let popup = self.state.visible_retained_scratch()?;
+            return self.terminal_runtimes.get(&popup.terminal_id);
+        }
+        let (ws_idx, pane_id) = self.parse_pane_id(pane_id)?;
+        self.lookup_runtime_sender(ws_idx, pane_id)
+    }
+
     fn resolve_optional_pane(&self, pane_id: Option<&str>) -> Option<(usize, PaneId)> {
         match pane_id {
             Some(pane_id) => self.parse_pane_id(pane_id),
@@ -1730,8 +1942,85 @@ impl App {
         })
     }
 
+    fn visible_retained_scratch_layout_snapshot(&self) -> Option<PaneLayoutSnapshot> {
+        let ws_idx = self.state.active?;
+        let workspace = self.state.workspaces.get(ws_idx)?;
+        let tab_idx = workspace.active_tab_index();
+        self.state.visible_retained_scratch()?;
+        let pane_id = self.public_visible_retained_scratch_id()?;
+        let area = self.state.view.terminal_area;
+        let (_, inner_rect) = crate::ui::popup_pane_rects(&self.state, area)?;
+
+        // Pane layout widths include the terminal's right edge. Leap and Extractor apply the
+        // same one-column viewport adjustment to this synthetic pane as to tiled panes.
+        let terminal_rect = ratatui::layout::Rect::new(
+            inner_rect.x,
+            inner_rect.y,
+            inner_rect.width.saturating_add(1),
+            inner_rect.height,
+        );
+        Some(PaneLayoutSnapshot {
+            workspace_id: self.public_workspace_id(ws_idx),
+            tab_id: self.public_tab_id(ws_idx, tab_idx)?,
+            zoomed: false,
+            area: area.into(),
+            focused_pane_id: pane_id.clone(),
+            panes: vec![PaneLayoutPane {
+                pane_id,
+                focused: true,
+                rect: terminal_rect.into(),
+            }],
+            splits: vec![],
+        })
+    }
+
+    pub(super) fn projects_visible_retained_scratch_layout(
+        &self,
+        ws_idx: usize,
+        tab_idx: usize,
+    ) -> bool {
+        if self.state.retained_scratch_is_obscured_by_plugin_pane() {
+            return false;
+        }
+        let Some(active) = self.state.active else {
+            return false;
+        };
+        if active != ws_idx {
+            return false;
+        }
+        let Some(workspace) = self.state.workspaces.get(ws_idx) else {
+            return false;
+        };
+        workspace.active_tab_index() == tab_idx && self.state.visible_retained_scratch().is_some()
+    }
+
+    pub(super) fn session_surface_layout_snapshot(
+        &self,
+        ws_idx: usize,
+        tab_idx: usize,
+    ) -> Option<PaneLayoutSnapshot> {
+        if self.projects_visible_retained_scratch_layout(ws_idx, tab_idx) {
+            if let Some(layout) = self.visible_retained_scratch_layout_snapshot() {
+                return Some(layout);
+            }
+        }
+        self.pane_layout_snapshot(ws_idx, tab_idx)
+    }
+
+    pub(super) fn public_session_focused_pane_id(&self) -> Option<String> {
+        if self.state.visible_retained_scratch().is_some()
+            && !self.state.retained_scratch_is_obscured_by_plugin_pane()
+        {
+            return self.public_visible_retained_scratch_id();
+        }
+        self.state.active.and_then(|ws_idx| {
+            let workspace = self.state.workspaces.get(ws_idx)?;
+            self.public_pane_id(ws_idx, workspace.focused_pane_id()?)
+        })
+    }
+
     pub(crate) fn emit_layout_updated_event(&mut self, ws_idx: usize, tab_idx: usize) {
-        if let Some(layout) = self.pane_layout_snapshot(ws_idx, tab_idx) {
+        if let Some(layout) = self.session_surface_layout_snapshot(ws_idx, tab_idx) {
             self.emit_layout_updated_snapshot(layout);
         }
     }
@@ -1876,7 +2165,7 @@ fn invalid_agent(id: String) -> String {
 mod tests {
     use super::*;
     use crate::{
-        api::schema::{ErrorResponse, SplitDirection, SuccessResponse},
+        api::schema::{ErrorResponse, ReadFormat, ReadSource, SplitDirection, SuccessResponse},
         config::Config,
         detect::{Agent, AgentState},
         workspace::Workspace,
@@ -1923,6 +2212,89 @@ mod tests {
         );
         app.state.insert_test_runtime(pane_id, runtime);
         (app, public_pane_id, pane_id)
+    }
+
+    fn app_with_copy_jump_runtime(
+        cols: u16,
+        rows: u16,
+        scrollback_limit_bytes: usize,
+        bytes: &[u8],
+    ) -> (App, String, PaneId) {
+        let (mut app, public_pane_id) = app_with_test_workspace();
+        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+        let runtime = crate::terminal::TerminalRuntime::test_with_scrollback_bytes(
+            cols,
+            rows,
+            scrollback_limit_bytes,
+            bytes,
+        );
+        app.state.insert_test_runtime(pane_id, runtime);
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+        app.state.view.pane_infos = vec![crate::layout::PaneInfo {
+            id: pane_id,
+            rect: ratatui::layout::Rect::new(0, 0, cols, rows),
+            inner_rect: ratatui::layout::Rect::new(0, 0, cols, rows),
+            scrollbar_rect: None,
+            borders: ratatui::widgets::Borders::NONE,
+            is_focused: true,
+        }];
+        (app, public_pane_id, pane_id)
+    }
+
+    fn copy_mode_jump_request(
+        pane_id: String,
+        viewport_row: u16,
+        viewport_col: u16,
+        revision: u64,
+        offset_from_bottom: u64,
+    ) -> crate::api::schema::Request {
+        crate::api::schema::Request {
+            id: "jump".into(),
+            method: crate::api::schema::Method::PaneCopyModeJump(PaneCopyModeJumpParams {
+                pane_id,
+                viewport_row,
+                viewport_col,
+                revision,
+                offset_from_bottom,
+            }),
+        }
+    }
+
+    fn app_with_visible_retained_scratch() -> (
+        App,
+        String,
+        PaneId,
+        tokio::sync::mpsc::Receiver<bytes::Bytes>,
+    ) {
+        let (mut app, _tiled_public_id, tiled_pane_id) =
+            app_with_copy_jump_runtime(80, 24, 4096, b"TILED_BUFFER_ONLY\r\n");
+        app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        app.state.view.pane_infos[0].rect = app.state.view.terminal_area;
+        app.state.view.pane_infos[0].inner_rect = app.state.view.terminal_area;
+        let (popup_runtime, popup_input) =
+            crate::terminal::TerminalRuntime::test_with_channel_and_scrollback_bytes(
+                37,
+                10,
+                4096,
+                b"FLOAX_BUFFER_ONLY\r\nsecond floax row\r\n",
+                8,
+            );
+        let (popup_pane_id, _terminal_id) = app.install_test_popup_runtime(popup_runtime);
+        let workspace_id = app.state.workspaces[0].id.clone();
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id,
+                plugin_id: "RooseveltAdvisors.herdr-floax".into(),
+                action_id: "floax".into(),
+            },
+            Some(tiled_pane_id),
+        );
+        let public_popup_id = app
+            .public_visible_retained_scratch_id()
+            .expect("retained scratch public id");
+        (app, public_popup_id, popup_pane_id, popup_input)
     }
 
     fn metadata_params(pane_id: String) -> PaneReportMetadataParams {
@@ -2021,6 +2393,672 @@ mod tests {
         };
         assert!(read.text.contains("line 19"));
         assert!(read.truncated);
+    }
+
+    #[tokio::test]
+    async fn api_copy_mode_jump_enters_copy_mode_at_visible_cell() {
+        let (mut app, public_pane_id, pane_id) =
+            app_with_copy_jump_runtime(20, 5, 0, b"alpha\r\nbeta\r\ngamma\r\n");
+
+        let response =
+            app.handle_api_request(copy_mode_jump_request(public_pane_id.clone(), 1, 3, 0, 0));
+
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(
+            success.result,
+            ResponseResult::PaneCopyModeJump {
+                pane_id: public_pane_id,
+                viewport_row: 1,
+                viewport_col: 3,
+                revision: 0,
+                offset_from_bottom: 0,
+            }
+        );
+        assert_eq!(app.state.mode, Mode::Copy);
+        let copy_mode = app.state.copy_mode.as_ref().expect("copy mode");
+        assert_eq!(copy_mode.pane_id, pane_id);
+        assert_eq!(copy_mode.cursor_row, 1);
+        assert_eq!(copy_mode.cursor_col, 3);
+        assert_eq!(app.state.workspaces[0].tabs[0].layout.focused(), pane_id);
+    }
+
+    #[tokio::test]
+    async fn api_copy_mode_jump_maps_nonzero_scrollback_viewport() {
+        let lines = (0..20)
+            .map(|line| format!("line {line:02}\r\n"))
+            .collect::<String>();
+        let (mut app, public_pane_id, pane_id) =
+            app_with_copy_jump_runtime(20, 5, 1000, lines.as_bytes());
+        let runtime = app
+            .state
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, pane_id)
+            .expect("runtime");
+        runtime.scroll_up(3);
+
+        let response = app.handle_api_request(copy_mode_jump_request(public_pane_id, 2, 4, 0, 3));
+
+        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let copy_mode = app.state.copy_mode.as_ref().expect("copy mode");
+        assert_eq!(copy_mode.cursor_row, 2);
+        assert_eq!(copy_mode.cursor_col, 4);
+        let metrics = app
+            .state
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, pane_id)
+            .and_then(crate::terminal::TerminalRuntime::scroll_metrics)
+            .expect("scroll metrics");
+        assert_eq!(metrics.offset_from_bottom, 3);
+    }
+
+    #[tokio::test]
+    async fn visible_retained_scratch_is_the_session_tool_context_and_copy_jump_target() {
+        let (mut app, public_popup_id, popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let tiled_focus = app.state.workspaces[0].focused_pane_id();
+
+        let response = app.handle_api_request(crate::api::schema::Request {
+            id: "read-floax".into(),
+            method: crate::api::schema::Method::PaneRead(PaneReadParams {
+                pane_id: public_popup_id.clone(),
+                source: ReadSource::Visible,
+                lines: None,
+                format: ReadFormat::Text,
+                strip_ansi: true,
+            }),
+        });
+        let SuccessResponse {
+            result: ResponseResult::PaneRead { read },
+            ..
+        } = serde_json::from_str(&response).expect("pane.read response")
+        else {
+            panic!("expected pane.read response: {response}");
+        };
+        assert!(read.text.contains("FLOAX_BUFFER_ONLY"));
+        assert!(!read.text.contains("TILED_BUFFER_ONLY"));
+
+        let response = app.handle_api_request(crate::api::schema::Request {
+            id: "get-floax".into(),
+            method: crate::api::schema::Method::PaneGet(PaneTarget {
+                pane_id: public_popup_id.clone(),
+            }),
+        });
+        let SuccessResponse {
+            result: ResponseResult::PaneInfo { pane },
+            ..
+        } = serde_json::from_str(&response).expect("pane.get response")
+        else {
+            panic!("expected pane.get response: {response}");
+        };
+        assert_eq!(pane.pane_id, public_popup_id);
+        assert_eq!(pane.cwd.as_deref(), Some("/popup"));
+        assert_eq!(
+            pane.scroll.as_ref().map(|scroll| scroll.offset_from_bottom),
+            Some(0)
+        );
+
+        let response = app.handle_api_request(crate::api::schema::Request {
+            id: "layout-floax".into(),
+            method: crate::api::schema::Method::PaneLayout(PaneLayoutParams {
+                pane_id: Some(public_popup_id.clone()),
+            }),
+        });
+        let SuccessResponse {
+            result: ResponseResult::PaneLayout { layout },
+            ..
+        } = serde_json::from_str(&response).expect("pane.layout response")
+        else {
+            panic!("expected pane.layout response: {response}");
+        };
+        assert_eq!(layout.focused_pane_id, public_popup_id);
+        assert_eq!(layout.panes.len(), 1);
+        assert!(layout.splits.is_empty());
+        let popup_layout = layout
+            .panes
+            .iter()
+            .find(|pane| pane.pane_id == public_popup_id)
+            .expect("retained scratch layout pane");
+        assert!(popup_layout.focused);
+        assert_eq!(popup_layout.rect.width, 38);
+
+        let response = app.handle_api_request(copy_mode_jump_request(
+            public_popup_id.clone(),
+            1,
+            2,
+            read.revision,
+            0,
+        ));
+        let _: SuccessResponse = serde_json::from_str(&response).expect("copy-mode jump response");
+        let copy_mode = app.state.copy_mode.as_ref().expect("copy mode");
+        assert_eq!(copy_mode.pane_id, popup_pane_id);
+        assert_eq!((copy_mode.cursor_row, copy_mode.cursor_col), (1, 2));
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert!(app.state.popup_pane.is_some());
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), tiled_focus);
+    }
+
+    #[tokio::test]
+    async fn session_snapshot_and_layout_events_project_visible_retained_scratch() {
+        let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let before = app.event_hub.current_sequence();
+
+        let response = app.handle_api_request(crate::api::schema::Request {
+            id: "snapshot".into(),
+            method: crate::api::schema::Method::SessionSnapshot(
+                crate::api::schema::EmptyParams::default(),
+            ),
+        });
+        let SuccessResponse {
+            result: ResponseResult::SessionSnapshot { snapshot },
+            ..
+        } = serde_json::from_str(&response).expect("session.snapshot response")
+        else {
+            panic!("expected session.snapshot response: {response}");
+        };
+        assert_eq!(
+            snapshot.focused_pane_id.as_deref(),
+            Some(public_popup_id.as_str())
+        );
+        let scratch_pane = snapshot
+            .panes
+            .iter()
+            .find(|pane| pane.pane_id == public_popup_id)
+            .expect("session snapshot panes should include visible scratch");
+        assert!(scratch_pane.focused);
+        assert_eq!(
+            snapshot.panes.iter().filter(|pane| pane.focused).count(),
+            1,
+            "only the scratch should be focused while it is the session surface"
+        );
+        let active_layout = snapshot
+            .layouts
+            .iter()
+            .find(|layout| layout.focused_pane_id == public_popup_id)
+            .expect("session snapshot should project scratch layout");
+        assert_eq!(active_layout.panes.len(), 1);
+        assert!(active_layout.splits.is_empty());
+
+        app.emit_layout_updated_event(0, 0);
+        let envelopes = app.event_hub.events_after(before);
+        let envelope = envelopes
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find(|envelope| envelope.event == EventKind::LayoutUpdated)
+            .expect("layout.updated event");
+        let EventData::LayoutUpdated { layout } = &envelope.data else {
+            panic!("expected layout.updated payload");
+        };
+        assert_eq!(layout.focused_pane_id, public_popup_id);
+        assert_eq!(layout.panes.len(), 1);
+        assert!(layout.splits.is_empty());
+    }
+
+    #[tokio::test]
+    async fn retained_scratch_visibility_transitions_emit_layout_updated() {
+        let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let key = app
+            .state
+            .popup_pane
+            .as_ref()
+            .and_then(|popup| popup.retained_key.clone())
+            .expect("retained key");
+        let geometry = crate::app::popup::PopupGeometry {
+            width: Some(crate::popup_size::PopupSize::Percent(80)),
+            height: Some(crate::popup_size::PopupSize::Percent(80)),
+        };
+
+        let before_hide = app.event_hub.current_sequence();
+        assert!(app.hide_retained_scratch());
+        let hide_envelopes = app.event_hub.events_after(before_hide);
+        let hide_layout = hide_envelopes
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find_map(|envelope| match &envelope.data {
+                EventData::LayoutUpdated { layout } => Some(layout),
+                _ => None,
+            })
+            .expect("hide should emit layout.updated");
+        assert_ne!(hide_layout.focused_pane_id, public_popup_id);
+        assert!(hide_layout
+            .panes
+            .iter()
+            .all(|pane| pane.pane_id != public_popup_id));
+
+        let before_show = app.event_hub.current_sequence();
+        assert!(app.show_retained_scratch(&key, geometry));
+        let show_envelopes = app.event_hub.events_after(before_show);
+        let show_layout = show_envelopes
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find_map(|envelope| match &envelope.data {
+                EventData::LayoutUpdated { layout } => Some(layout),
+                _ => None,
+            })
+            .expect("show should emit layout.updated");
+        assert_eq!(show_layout.focused_pane_id, public_popup_id);
+        assert_eq!(show_layout.panes.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn close_popup_emits_layout_updated_for_retained_scratch() {
+        let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let before = app.event_hub.current_sequence();
+
+        assert!(app.close_popup_pane());
+
+        let layout = app
+            .event_hub
+            .events_after(before)
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find_map(|envelope| match &envelope.data {
+                EventData::LayoutUpdated { layout } => Some(layout.clone()),
+                _ => None,
+            })
+            .expect("close_popup_pane should emit layout.updated for retained scratch");
+        assert_ne!(layout.focused_pane_id, public_popup_id);
+        assert!(layout
+            .panes
+            .iter()
+            .all(|pane| pane.pane_id != public_popup_id));
+    }
+
+    #[tokio::test]
+    async fn chrome_stash_paths_emit_layout_updated_via_pending_drain() {
+        let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let before = app.event_hub.current_sequence();
+
+        crate::app::input::open_settings_at(
+            &mut app.state,
+            crate::app::state::SettingsSection::Theme,
+        );
+        assert!(app.state.popup_pane.is_none());
+        assert!(app.state.pending_session_surface_layout_update);
+        app.drain_pending_session_surface_layout_update();
+
+        let layout = app
+            .event_hub
+            .events_after(before)
+            .iter()
+            .map(|(_, envelope)| envelope)
+            .find_map(|envelope| match &envelope.data {
+                EventData::LayoutUpdated { layout } => Some(layout.clone()),
+                _ => None,
+            })
+            .expect("chrome stash should emit layout.updated after drain");
+        assert_ne!(layout.focused_pane_id, public_popup_id);
+        assert!(layout
+            .panes
+            .iter()
+            .all(|pane| pane.pane_id != public_popup_id));
+        assert!(!app.state.pending_session_surface_layout_update);
+    }
+
+    #[tokio::test]
+    async fn api_pane_current_ignores_scratch_when_plugin_obscures() {
+        let (mut app, public_popup_id, _popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let tiled_pane_id = app.state.workspaces[0]
+            .focused_pane_id()
+            .expect("tiled focus");
+        let public_tiled_id = app
+            .public_pane_id(0, tiled_pane_id)
+            .expect("public tiled id");
+        let plugin_pane =
+            app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+        app.state.ensure_test_terminals();
+        app.state.workspaces[0].tabs[0]
+            .layout
+            .focus_pane(plugin_pane);
+        app.state.plugin_panes.insert(
+            plugin_pane,
+            crate::app::state::PluginPaneRecord {
+                plugin_id: "test.leap".into(),
+                entrypoint: "leap".into(),
+            },
+        );
+        let public_plugin_id = app
+            .public_pane_id(0, plugin_pane)
+            .expect("public plugin id");
+        assert!(app.state.retained_scratch_is_obscured_by_plugin_pane());
+
+        let response = app.handle_pane_current(
+            "req".into(),
+            crate::api::schema::PaneCurrentParams::default(),
+        );
+        let success: SuccessResponse =
+            serde_json::from_str(&response).expect("pane.current response");
+        let ResponseResult::PaneCurrent { pane } = success.result else {
+            panic!("expected pane current response: {response}");
+        };
+        assert_eq!(pane.pane_id, public_plugin_id);
+        assert_ne!(pane.pane_id, public_popup_id);
+        assert_ne!(pane.pane_id, public_tiled_id);
+    }
+
+    #[tokio::test]
+    async fn api_copy_mode_jump_stashes_visible_scratch_before_tiled_target() {
+        let (mut app, _public_popup_id, popup_pane_id, _popup_input) =
+            app_with_visible_retained_scratch();
+        let tiled_pane_id = app.state.workspaces[0]
+            .focused_pane_id()
+            .expect("tiled focus");
+        let public_tiled_id = app
+            .public_pane_id(0, tiled_pane_id)
+            .expect("public tiled id");
+        let revision = app
+            .state
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, tiled_pane_id)
+            .expect("tiled runtime")
+            .content_revision();
+
+        let response =
+            app.handle_api_request(copy_mode_jump_request(public_tiled_id, 0, 1, revision, 0));
+        let _: SuccessResponse = serde_json::from_str(&response).expect("copy-mode jump response");
+        let copy_mode = app.state.copy_mode.as_ref().expect("copy mode");
+        assert_eq!(copy_mode.pane_id, tiled_pane_id);
+        assert_ne!(copy_mode.pane_id, popup_pane_id);
+        assert_eq!((copy_mode.cursor_row, copy_mode.cursor_col), (0, 1));
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert!(app.state.popup_pane.is_none());
+        assert!(!app.state.retained_scratches.is_empty());
+    }
+
+    #[tokio::test]
+    async fn direct_copy_mode_keeps_retained_scratch_visible_and_effectively_focused_after_exit() {
+        let (mut app, _public_popup_id, popup_pane_id, mut popup_input) =
+            app_with_visible_retained_scratch();
+        let tiled_focus = app.state.workspaces[0].focused_pane_id();
+
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state
+                .copy_mode
+                .as_ref()
+                .map(|copy_mode| copy_mode.pane_id),
+            Some(popup_pane_id)
+        );
+        assert!(app.state.popup_pane.is_some());
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), tiled_focus);
+        app.state.assert_invariants_for_test();
+
+        app.handle_copy_mode_key(crate::input::TerminalKey::new(
+            crossterm::event::KeyCode::Char('q'),
+            crossterm::event::KeyModifiers::empty(),
+        ));
+        assert_eq!(app.state.mode, Mode::Terminal);
+        assert!(app.state.copy_mode.is_none());
+        assert!(app.state.popup_pane.is_some());
+        assert_eq!(app.state.effective_focused_pane_id(), Some(popup_pane_id));
+        assert_eq!(app.state.workspaces[0].focused_pane_id(), tiled_focus);
+        assert!(app.try_route_paste_to_popup("typed after copy"));
+        assert_eq!(
+            popup_input.recv().await.expect("popup input").as_ref(),
+            b"typed after copy"
+        );
+    }
+
+    #[tokio::test]
+    async fn api_copy_mode_jump_uses_wrapped_rows_and_terminal_cell_columns() {
+        let (mut wide_app, wide_public_id, _) =
+            app_with_copy_jump_runtime(10, 3, 0, "a界b界".as_bytes());
+        let response =
+            wide_app.handle_api_request(copy_mode_jump_request(wide_public_id, 0, 4, 0, 0));
+        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(
+            wide_app
+                .state
+                .copy_mode
+                .as_ref()
+                .expect("wide copy mode")
+                .cursor_col,
+            4,
+            "the second wide glyph starts at terminal cell 4, not scalar index 3"
+        );
+
+        let (mut wrapped_app, wrapped_public_id, wrapped_pane_id) =
+            app_with_copy_jump_runtime(6, 3, 0, "12345界z".as_bytes());
+        let visible = wrapped_app
+            .state
+            .runtime_for_pane_in_workspace(&wrapped_app.terminal_runtimes, 0, wrapped_pane_id)
+            .expect("wrapped runtime")
+            .visible_text();
+        assert!(
+            visible.lines().any(|line| line.starts_with("界z")),
+            "fixture must wrap the wide glyph onto a visual row: {visible:?}"
+        );
+        let response =
+            wrapped_app.handle_api_request(copy_mode_jump_request(wrapped_public_id, 1, 2, 0, 0));
+        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let copy_mode = wrapped_app
+            .state
+            .copy_mode
+            .as_ref()
+            .expect("wrapped copy mode");
+        assert_eq!((copy_mode.cursor_row, copy_mode.cursor_col), (1, 2));
+    }
+
+    #[tokio::test]
+    async fn api_copy_mode_jump_rejects_invalid_and_stale_targets_without_mutation() {
+        let (mut app, public_pane_id, pane_id) = app_with_copy_jump_runtime(
+            10,
+            3,
+            1000,
+            b"line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\n",
+        );
+
+        for (request, expected_code) in [
+            (
+                copy_mode_jump_request("missing".into(), 0, 0, 0, 0),
+                "pane_not_found",
+            ),
+            (
+                copy_mode_jump_request(public_pane_id.clone(), 3, 0, 0, 0),
+                "invalid_params",
+            ),
+            (
+                copy_mode_jump_request(public_pane_id.clone(), 0, 10, 0, 0),
+                "invalid_params",
+            ),
+            (
+                copy_mode_jump_request(public_pane_id.clone(), 0, 0, 1, 0),
+                "stale_pane_viewport",
+            ),
+        ] {
+            let response = app.handle_api_request(request);
+            let error: ErrorResponse = serde_json::from_str(&response).unwrap();
+            assert_eq!(error.error.code, expected_code);
+            assert_eq!(app.state.mode, Mode::Terminal);
+            assert!(app.state.copy_mode.is_none());
+        }
+
+        let runtime = app
+            .state
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, pane_id)
+            .expect("runtime");
+        runtime.scroll_up(1);
+        let response = app.handle_api_request(copy_mode_jump_request(public_pane_id, 0, 0, 0, 0));
+        let error: ErrorResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(error.error.code, "stale_pane_viewport");
+        assert_eq!(app.state.mode, Mode::Terminal);
+        assert!(app.state.copy_mode.is_none());
+    }
+
+    #[tokio::test]
+    async fn api_copy_mode_jump_rejects_busy_ui_and_preserves_ordinary_copy_mode() {
+        let (mut app, public_pane_id, _) =
+            app_with_copy_jump_runtime(10, 3, 0, b"alpha\r\nbeta\r\n");
+        app.state.mode = Mode::Settings;
+        let response =
+            app.handle_api_request(copy_mode_jump_request(public_pane_id.clone(), 0, 0, 0, 0));
+        let error: ErrorResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(error.error.code, "ui_busy");
+        assert_eq!(app.state.mode, Mode::Settings);
+        assert!(app.state.copy_mode.is_none());
+
+        app.state.mode = Mode::Terminal;
+        app.state.enter_copy_mode(&app.terminal_runtimes);
+        let ordinary_copy_mode = app.state.copy_mode.clone();
+        let response = app.handle_api_request(copy_mode_jump_request(public_pane_id, 1, 1, 0, 0));
+        let error: ErrorResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(error.error.code, "ui_busy");
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(app.state.copy_mode, ordinary_copy_mode);
+    }
+
+    #[tokio::test]
+    async fn api_copy_mode_jump_from_plugin_popup_survives_popup_close() {
+        let (mut app, public_pane_id, pane_id) =
+            app_with_copy_jump_runtime(10, 3, 0, b"alpha\r\nbeta\r\n");
+        app.install_test_popup_runtime(crate::terminal::TerminalRuntime::test_with_screen_bytes(
+            10, 3, b"picker",
+        ));
+
+        let response = app.handle_api_request(copy_mode_jump_request(public_pane_id, 1, 2, 0, 0));
+
+        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
+        assert!(app.state.popup_pane.is_some());
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state.copy_mode.as_ref().expect("copy mode").pane_id,
+            pane_id
+        );
+
+        assert!(app.close_popup_pane());
+        assert_eq!(app.state.mode, Mode::Copy);
+        let copy_mode = app.state.copy_mode.as_ref().expect("copy mode");
+        assert_eq!((copy_mode.cursor_row, copy_mode.cursor_col), (1, 2));
+    }
+
+    #[tokio::test]
+    async fn api_copy_mode_jump_targets_visible_retained_scratch() {
+        let (mut app, _public_pane_id, _pane_id) =
+            app_with_copy_jump_runtime(20, 5, 0, b"underlying\r\n");
+        app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 30, 10);
+        let (scratch_pane, _terminal_id) = app.install_test_popup_runtime(
+            crate::terminal::TerminalRuntime::test_with_screen_bytes(10, 3, b"floax\r\nmarker\r\n"),
+        );
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: app.state.workspaces[0].id.clone(),
+                plugin_id: "test.floax".into(),
+                action_id: "toggle".into(),
+            },
+            None,
+        );
+        let scratch_public = app
+            .public_visible_retained_scratch_id()
+            .expect("scratch public id");
+
+        let response =
+            app.handle_api_request(copy_mode_jump_request(scratch_public.clone(), 1, 2, 0, 0));
+
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(
+            success.result,
+            ResponseResult::PaneCopyModeJump {
+                pane_id: scratch_public,
+                viewport_row: 1,
+                viewport_col: 2,
+                revision: 0,
+                offset_from_bottom: 0,
+            }
+        );
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state.copy_mode.as_ref().map(|copy| copy.pane_id),
+            Some(scratch_pane)
+        );
+        assert!(app.state.popup_pane.is_some());
+    }
+
+    #[tokio::test]
+    async fn api_copy_mode_jump_focuses_the_requested_visible_pane() {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &Config::default(),
+            true,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        let mut ws = Workspace::test_new("jump-focus");
+        let first_pane = ws.tabs[0].root_pane;
+        let second_pane = ws.test_split(ratatui::layout::Direction::Horizontal);
+        ws.tabs[0].layout.focus_pane(second_pane);
+        let pane_infos = ws.tabs[0]
+            .layout
+            .panes(ratatui::layout::Rect::new(0, 0, 20, 5));
+        for info in &pane_infos {
+            ws.insert_test_runtime(
+                info.id,
+                crate::terminal::TerminalRuntime::test_with_screen_bytes(
+                    info.inner_rect.width,
+                    info.inner_rect.height,
+                    b"target\r\n",
+                ),
+            );
+        }
+        app.state.workspaces = vec![ws];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = Mode::Terminal;
+        app.state.view.pane_infos = pane_infos;
+        let public_first = app.public_pane_id(0, first_pane).unwrap();
+
+        let response = app.handle_api_request(copy_mode_jump_request(public_first, 0, 2, 0, 0));
+
+        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(app.state.workspaces[0].tabs[0].layout.focused(), first_pane);
+        assert_eq!(app.state.mode, Mode::Copy);
+        assert_eq!(
+            app.state.copy_mode.as_ref().expect("copy mode").pane_id,
+            first_pane
+        );
+    }
+
+    #[tokio::test]
+    async fn pane_read_revision_rejects_content_changed_after_capture() {
+        let (mut app, public_pane_id, pane_id) = app_with_copy_jump_runtime(10, 3, 0, b"alpha\r\n");
+        app.state
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, pane_id)
+            .expect("runtime")
+            .test_process_pty_bytes(b"changed");
+
+        let response = app.handle_pane_read(
+            "read".into(),
+            PaneReadParams {
+                pane_id: public_pane_id.clone(),
+                source: ReadSource::Visible,
+                lines: None,
+                format: ReadFormat::Text,
+                strip_ansi: true,
+            },
+        );
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::PaneRead { read } = success.result else {
+            panic!("expected pane read");
+        };
+        assert_eq!(read.revision, 1);
+
+        app.state
+            .runtime_for_pane_in_workspace(&app.terminal_runtimes, 0, pane_id)
+            .expect("runtime")
+            .test_process_pty_bytes(b" again");
+        let response = app.handle_api_request(copy_mode_jump_request(
+            public_pane_id,
+            0,
+            0,
+            read.revision,
+            0,
+        ));
+        let error: ErrorResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(error.error.code, "stale_pane_viewport");
+        assert_eq!(app.state.mode, Mode::Terminal);
     }
 
     #[tokio::test]
@@ -2606,80 +3644,6 @@ mod tests {
         assert_eq!(app.state.workspaces[0].tabs[0].layout.focused(), source);
     }
 
-    #[tokio::test]
-    async fn key_release_follows_pane_moved_across_workspaces() {
-        let mut app = app_with_linked_worktree();
-        let source = app.state.workspaces[0].tabs[0].root_pane;
-        let source_terminal_id = app.state.workspaces[0].tabs[0]
-            .terminal_id(source)
-            .unwrap()
-            .clone();
-        let (runtime, mut rx) =
-            crate::terminal::TerminalRuntime::test_with_channel_and_scrollback_bytes(
-                80,
-                24,
-                0,
-                b"\x1b[>15u",
-                2,
-            );
-        app.terminal_runtimes.insert(source_terminal_id, runtime);
-        app.state.workspaces.push(Workspace::test_new("other"));
-        app.state.active = Some(0);
-        app.state.selected = 0;
-        app.state.mode = Mode::Terminal;
-        let source_public = app.public_pane_id(0, source).unwrap();
-        let target = app.state.workspaces[1].tabs[0].root_pane;
-        let target_tab_id = app.public_tab_id(1, 0).unwrap();
-        let target_pane_id = app.public_pane_id(1, target).unwrap();
-
-        app.route_client_events_from(
-            42,
-            vec![crate::raw_input::RawInputEvent::Key(
-                crate::input::TerminalKey::new(
-                    crossterm::event::KeyCode::Char('j'),
-                    crossterm::event::KeyModifiers::empty(),
-                ),
-            )],
-            false,
-        );
-        let response = app.handle_pane_move(
-            "req".into(),
-            PaneMoveParams {
-                pane_id: source_public,
-                destination: PaneMoveDestination::Tab {
-                    tab_id: target_tab_id,
-                    target_pane_id: Some(target_pane_id),
-                    split: SplitDirection::Down,
-                    ratio: None,
-                },
-                focus: false,
-            },
-        );
-        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
-        assert!(matches!(success.result, ResponseResult::PaneMove { .. }));
-        app.route_client_events_from(
-            42,
-            vec![crate::raw_input::RawInputEvent::Key(
-                crate::input::TerminalKey::new(
-                    crossterm::event::KeyCode::Char('j'),
-                    crossterm::event::KeyModifiers::empty(),
-                )
-                .with_kind(crossterm::event::KeyEventKind::Release),
-            )],
-            false,
-        );
-
-        assert_eq!(
-            rx.try_recv().expect("forwarded press"),
-            bytes::Bytes::from_static(b"\x1b[106;1:1u")
-        );
-        assert_eq!(
-            rx.try_recv().expect("forwarded release after pane move"),
-            bytes::Bytes::from_static(b"\x1b[106;1:3u")
-        );
-        assert!(app.pressed_terminal_keys.is_empty());
-    }
-
     #[test]
     fn api_pane_move_to_existing_tab_across_workspace_reassigns_public_pane_id() {
         let mut app = app_with_linked_worktree();
@@ -2743,6 +3707,64 @@ mod tests {
             Err(crate::app::terminal_targets::TerminalTargetError::NotFound { .. })
         ));
         assert!(app.resolve_agent_target(&move_result.pane.pane_id).is_ok());
+    }
+
+    #[tokio::test]
+    async fn api_pane_move_empty_source_workspace_clears_retained_scratch() {
+        let mut app = app_with_linked_worktree();
+        app.state.workspaces.push(Workspace::test_new("other"));
+        let source = app.state.workspaces[0].tabs[0].root_pane;
+        let target = app.state.workspaces[1].tabs[0].root_pane;
+        seed_terminal_states(&mut app);
+
+        let previous_workspace_id = app.state.workspaces[0].id.clone();
+        let (runtime, _input_rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        let (scratch_pane, scratch_terminal) = app.install_test_popup_runtime(runtime);
+        let key = crate::app::state::RetainedScratchKey {
+            workspace_id: previous_workspace_id.clone(),
+            plugin_id: "test.floax".into(),
+            action_id: "toggle".into(),
+        };
+        app.mark_test_popup_retained(key.clone(), None);
+        assert!(app.hide_retained_scratch());
+        assert!(app.state.retained_scratches.contains_key(&key));
+        assert!(app.terminal_runtimes.get(&scratch_terminal).is_some());
+
+        let previous_pane_id = app.public_pane_id(0, source).unwrap();
+        let target_tab_id = app.public_tab_id(1, 0).unwrap();
+        let target_pane_id = app.public_pane_id(1, target).unwrap();
+
+        let response = app.handle_pane_move(
+            "req".into(),
+            PaneMoveParams {
+                pane_id: previous_pane_id,
+                destination: PaneMoveDestination::Tab {
+                    tab_id: target_tab_id,
+                    target_pane_id: Some(target_pane_id),
+                    split: SplitDirection::Down,
+                    ratio: None,
+                },
+                focus: false,
+            },
+        );
+
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::PaneMove { move_result } = success.result else {
+            panic!("expected pane move response");
+        };
+        assert_eq!(
+            move_result.closed_workspace_id.as_deref(),
+            Some(previous_workspace_id.as_str())
+        );
+        assert!(!app.state.retained_scratches.contains_key(&key));
+        assert!(!app.state.terminals.contains_key(&scratch_terminal));
+        assert!(app.terminal_runtimes.get(&scratch_terminal).is_none());
+        assert!(!app
+            .state
+            .terminal_runtime_shutdowns
+            .contains(&scratch_terminal));
+        let _ = scratch_pane;
+        app.state.assert_invariants_for_test();
     }
 
     #[test]
@@ -3851,133 +4873,6 @@ mod tests {
             .metadata_tokens
             .values()
             .is_empty());
-    }
-
-    #[test]
-    fn pane_metadata_ignored_after_process_exit_does_not_poison_sequence() {
-        let (mut app, pane_id) = app_with_test_workspace();
-        let (_, internal_pane_id) = app.parse_pane_id(&pane_id).unwrap();
-        let terminal_id = app.state.workspaces[0]
-            .pane_state(internal_pane_id)
-            .unwrap()
-            .attached_terminal_id
-            .clone();
-        app.state
-            .terminals
-            .get_mut(&terminal_id)
-            .unwrap()
-            .set_detected_state(Some(Agent::Pi), AgentState::Idle);
-
-        let mut initial = metadata_params(pane_id.clone());
-        initial.source = "custom:pi-metadata".into();
-        initial.agent = Some("pi".into());
-        initial.seq = Some(100);
-        let response = app.handle_pane_report_metadata("initial".into(), initial);
-        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
-
-        let mut initial_tokens = metadata_params(pane_id.clone());
-        initial_tokens.source = "custom:pi-tokens".into();
-        initial_tokens.agent = Some("pi".into());
-        initial_tokens.title = None;
-        initial_tokens.tokens =
-            std::collections::HashMap::from([("generation".into(), Some("old".into()))]);
-        initial_tokens.seq = Some(100);
-        let response = app.handle_pane_report_metadata("initial-tokens".into(), initial_tokens);
-        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
-
-        let exit_at = std::time::Instant::now() + std::time::Duration::from_millis(1);
-        app.state
-            .terminals
-            .get_mut(&terminal_id)
-            .unwrap()
-            .set_detected_state_with_screen_signals_at(
-                Some(Agent::Pi),
-                AgentState::Idle,
-                false,
-                false,
-                false,
-                true,
-                exit_at,
-            );
-        app.state
-            .terminals
-            .get_mut(&terminal_id)
-            .unwrap()
-            .set_detected_state_with_screen_signals_at(
-                None,
-                AgentState::Unknown,
-                false,
-                false,
-                false,
-                false,
-                exit_at + std::time::Duration::from_millis(1),
-            );
-
-        let mut stale = metadata_params(pane_id.clone());
-        stale.source = "custom:pi-metadata".into();
-        stale.agent = Some("pi".into());
-        stale.title = Some("stale".into());
-        stale.seq = Some(200);
-        let response = app.handle_pane_report_metadata("stale".into(), stale);
-        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
-
-        let mut official = metadata_params(pane_id.clone());
-        official.source = "herdr:pi".into();
-        official.seq = Some(200);
-        let response = app.handle_pane_report_metadata("official".into(), official);
-        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
-
-        let terminal = &app.state.terminals[&terminal_id];
-        assert!(terminal.metadata_report_sequence_is_fresh("custom:pi-metadata", Some(1)));
-        assert!(terminal.metadata_report_sequence_is_fresh("custom:pi-tokens", Some(1)));
-        assert!(terminal.metadata_report_sequence_is_fresh("herdr:pi", Some(1)));
-
-        app.state
-            .terminals
-            .get_mut(&terminal_id)
-            .unwrap()
-            .set_detected_state_with_screen_signals_at(
-                Some(Agent::Pi),
-                AgentState::Idle,
-                false,
-                false,
-                false,
-                false,
-                exit_at + std::time::Duration::from_millis(2),
-            );
-        let mut fresh = metadata_params(pane_id.clone());
-        fresh.source = "custom:pi-metadata".into();
-        fresh.agent = Some("pi".into());
-        fresh.title = Some("fresh".into());
-        fresh.seq = Some(1);
-        let response = app.handle_pane_report_metadata("fresh".into(), fresh);
-        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
-
-        let mut fresh_tokens = metadata_params(pane_id);
-        fresh_tokens.source = "custom:pi-tokens".into();
-        fresh_tokens.agent = Some("pi".into());
-        fresh_tokens.title = None;
-        fresh_tokens.tokens =
-            std::collections::HashMap::from([("generation".into(), Some("new".into()))]);
-        fresh_tokens.seq = Some(1);
-        let response = app.handle_pane_report_metadata("fresh-tokens".into(), fresh_tokens);
-        let _: SuccessResponse = serde_json::from_str(&response).unwrap();
-
-        let terminal = &app.state.terminals[&terminal_id];
-        assert_eq!(
-            terminal.agent_metadata["custom:pi-metadata"]
-                .title
-                .as_deref(),
-            Some("fresh")
-        );
-        assert_eq!(
-            terminal
-                .metadata_tokens
-                .values()
-                .get("generation")
-                .map(String::as_str),
-            Some("new")
-        );
     }
 
     #[test]

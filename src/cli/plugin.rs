@@ -9,8 +9,8 @@ use crate::api::schema::{
     InstalledPluginInfo, Method, PluginActionInvokeParams, PluginActionListParams,
     PluginInvocationContext, PluginLinkParams, PluginListParams, PluginLogListParams,
     PluginPaneCloseParams, PluginPaneFocusParams, PluginPaneOpenParams, PluginPanePlacement,
-    PluginPlatform, PluginSetEnabledParams, PluginSourceInfo, PluginSourceKind, PluginUnlinkParams,
-    Request, ResponseResult, SplitDirection, SuccessResponse,
+    PluginPlatform, PluginScratchToggleParams, PluginSetEnabledParams, PluginSourceInfo,
+    PluginSourceKind, PluginUnlinkParams, Request, ResponseResult, SplitDirection, SuccessResponse,
 };
 use crate::popup_size::PopupSize;
 
@@ -32,6 +32,7 @@ pub(super) fn run_plugin_command(args: &[String]) -> std::io::Result<i32> {
         "enable" => plugin_set_enabled(&args[1..], true),
         "disable" => plugin_set_enabled(&args[1..], false),
         "action" => run_plugin_action_command(&args[1..]),
+        "scratch" => run_plugin_scratch_command(&args[1..]),
         "log" | "logs" => plugin_log_list(&args[1..]),
         "pane" => run_plugin_pane_command(&args[1..]),
         "help" | "--help" | "-h" => {
@@ -470,6 +471,98 @@ fn plugin_action_invoke(args: &[String]) -> std::io::Result<i32> {
             clicked_url: None,
             link_handler_id: None,
         }),
+    }))
+}
+
+fn run_plugin_scratch_command(args: &[String]) -> std::io::Result<i32> {
+    match args.first().map(String::as_str) {
+        Some("toggle") => plugin_scratch_toggle(&args[1..]),
+        Some("help" | "--help" | "-h") => {
+            print_plugin_scratch_help();
+            Ok(0)
+        }
+        _ => {
+            print_plugin_scratch_help();
+            Ok(2)
+        }
+    }
+}
+
+fn plugin_scratch_toggle(args: &[String]) -> std::io::Result<i32> {
+    if matches!(args, [arg] if matches!(arg.as_str(), "help" | "--help" | "-h")) {
+        print_plugin_scratch_help();
+        return Ok(0);
+    }
+    let mut plugin_id = std::env::var("HERDR_PLUGIN_ID").ok();
+    let mut action_id = std::env::var("HERDR_PLUGIN_ACTION_ID").ok();
+    let mut workspace_id = std::env::var("HERDR_WORKSPACE_ID").ok();
+    let mut width = None;
+    let mut height = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--plugin" => {
+                let Some(value) = required_value(args, &mut index, "--plugin") else {
+                    return Ok(2);
+                };
+                plugin_id = Some(value);
+            }
+            "--action" => {
+                let Some(value) = required_value(args, &mut index, "--action") else {
+                    return Ok(2);
+                };
+                action_id = Some(value);
+            }
+            "--workspace" => {
+                let Some(value) = required_value(args, &mut index, "--workspace") else {
+                    return Ok(2);
+                };
+                workspace_id = Some(value);
+            }
+            "--width" => {
+                let Some(value) = required_value(args, &mut index, "--width") else {
+                    return Ok(2);
+                };
+                let Some(value) = parse_popup_dimension(&value, "--width") else {
+                    return Ok(2);
+                };
+                width = Some(value);
+            }
+            "--height" => {
+                let Some(value) = required_value(args, &mut index, "--height") else {
+                    return Ok(2);
+                };
+                let Some(value) = parse_popup_dimension(&value, "--height") else {
+                    return Ok(2);
+                };
+                height = Some(value);
+            }
+            other => {
+                eprintln!("unknown option: {other}");
+                return Ok(2);
+            }
+        }
+    }
+
+    let Some(plugin_id) = plugin_id.filter(|value| !value.trim().is_empty()) else {
+        eprintln!("missing --plugin or HERDR_PLUGIN_ID");
+        return Ok(2);
+    };
+    let Some(action_id) = action_id.filter(|value| !value.trim().is_empty()) else {
+        eprintln!("missing --action or HERDR_PLUGIN_ACTION_ID");
+        return Ok(2);
+    };
+    let Some(workspace_id) = workspace_id.filter(|value| !value.trim().is_empty()) else {
+        eprintln!("missing --workspace or HERDR_WORKSPACE_ID");
+        return Ok(2);
+    };
+
+    print_plugin_response(Method::PluginScratchToggle(PluginScratchToggleParams {
+        plugin_id,
+        action_id,
+        workspace_id,
+        width,
+        height,
     }))
 }
 
@@ -1647,6 +1740,7 @@ fn print_plugin_help() {
     eprintln!("  herdr plugin enable <plugin_id>");
     eprintln!("  herdr plugin disable <plugin_id>");
     eprintln!("  herdr plugin action <list|invoke>");
+    eprintln!("  herdr plugin scratch toggle [--plugin ID] [--action ID] [--workspace ID] [--width SIZE] [--height SIZE]");
     eprintln!("  herdr plugin log list [--plugin ID] [--limit N]");
     eprintln!("  herdr plugin pane <open|focus|close>");
 }
@@ -1655,6 +1749,12 @@ fn print_plugin_action_help() {
     eprintln!("herdr plugin action commands:");
     eprintln!("  herdr plugin action list [--plugin ID]");
     eprintln!("  herdr plugin action invoke <action_id> [--plugin ID]");
+}
+
+fn print_plugin_scratch_help() {
+    eprintln!("herdr plugin scratch commands:");
+    eprintln!("  herdr plugin scratch toggle [--plugin ID] [--action ID] [--workspace ID] [--width SIZE] [--height SIZE]");
+    eprintln!("  Plugin actions may omit identity flags and use their HERDR_PLUGIN_* environment.");
 }
 
 fn print_plugin_pane_help() {

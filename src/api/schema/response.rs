@@ -13,7 +13,7 @@ use super::panes::{
 };
 use super::plugins::{
     InstalledPluginInfo, PluginActionInfo, PluginCommandLogInfo, PluginInvocationContext,
-    PluginPaneInfo,
+    PluginPaneInfo, RetainedScratchVisibility,
 };
 use super::server::ServerCapabilities;
 use super::session::SessionSnapshot;
@@ -162,6 +162,13 @@ pub enum ResponseResult {
     PaneRead {
         read: PaneReadResult,
     },
+    PaneCopyModeJump {
+        pane_id: String,
+        viewport_row: u16,
+        viewport_col: u16,
+        revision: u64,
+        offset_from_bottom: u64,
+    },
     PaneGraphicsInfo {
         cell_width_px: u32,
         cell_height_px: u32,
@@ -228,6 +235,13 @@ pub enum ResponseResult {
         action: PluginActionInfo,
         context: PluginInvocationContext,
         log: PluginCommandLogInfo,
+    },
+    PluginScratchToggled {
+        plugin_id: String,
+        action_id: String,
+        workspace_id: String,
+        state: RetainedScratchVisibility,
+        created: bool,
     },
     PluginLogList {
         logs: Vec<PluginCommandLogInfo>,

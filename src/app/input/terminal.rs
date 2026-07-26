@@ -235,8 +235,14 @@ impl App {
     }
 
     fn prepare_popup_key_forward(&mut self, key: TerminalKey) -> PreparedPopupInput {
-        if self.state.popup_pane.is_none() {
+        if self.state.popup_pane.is_none()
+            || self.state.retained_scratch_is_obscured_by_plugin_pane()
+        {
             return PreparedPopupInput::NotOpen;
+        }
+        if self.popup_is_retained_scratch() && self.state.is_prefix_key(key) {
+            self.state.mode = Mode::Prefix;
+            return PreparedPopupInput::Consumed;
         }
         let Some(terminal_id) = self
             .state
@@ -264,8 +270,8 @@ impl App {
     }
 
     pub(crate) fn host_keyboard_report_all_requested(&self) -> bool {
-        if self.state.popup_pane.is_none()
-            && matches!(self.state.mode, Mode::Prefix | Mode::Navigate)
+        if matches!(self.state.mode, Mode::Prefix | Mode::Navigate)
+            && (self.state.popup_pane.is_none() || self.state.visible_retained_scratch().is_some())
         {
             return true;
         }
@@ -527,6 +533,7 @@ mod tests {
                     title: "Open link".into(),
                     description: None,
                     contexts: Vec::new(),
+                    retained_scratch: false,
                     platforms: None,
                     command: vec!["sh".into(), "-c".into(), ":".into()],
                 }],
@@ -1525,6 +1532,130 @@ mod tests {
                 .map(|metrics| metrics.offset_from_bottom),
             Some(0)
         );
+    }
+
+    #[tokio::test]
+    async fn legacy_popup_still_forwards_the_herdr_prefix() {
+        let mut app = app_for_mouse_test();
+        let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        app.install_test_popup_runtime(runtime);
+
+        app.handle_terminal_key_headless(TerminalKey::new(
+            KeyCode::Char('b'),
+            KeyModifiers::CONTROL,
+        ));
+
+        assert_eq!(rx.try_recv().unwrap().as_ref(), b"\x02");
+        assert_eq!(app.state.mode, Mode::Terminal);
+    }
+
+    #[tokio::test]
+    async fn retained_scratch_intercepts_prefix_for_its_toggle_binding() {
+        let mut app = app_for_mouse_test();
+        let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        app.install_test_popup_runtime(runtime);
+        let workspace_id = "w1".to_string();
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id,
+                plugin_id: "test.floax".into(),
+                action_id: "toggle".into(),
+            },
+            None,
+        );
+
+        app.handle_terminal_key_headless(TerminalKey::new(
+            KeyCode::Char('b'),
+            KeyModifiers::CONTROL,
+        ));
+
+        assert!(rx.try_recv().is_err());
+        assert_eq!(app.state.mode, Mode::Prefix);
+    }
+
+    #[tokio::test]
+    async fn retained_scratch_send_prefix_goes_to_popup_runtime() {
+        let mut app = app_for_mouse_test();
+        let mut workspace = crate::workspace::Workspace::test_new("w1");
+        let focused = workspace.focused_pane_id().unwrap();
+        let (tiled_runtime, mut tiled_rx) =
+            crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        workspace.tabs[0].runtimes.insert(focused, tiled_runtime);
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+
+        let (popup_runtime, mut popup_rx) =
+            crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        app.install_test_popup_runtime(popup_runtime);
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id: "w1".into(),
+                plugin_id: "test.floax".into(),
+                action_id: "toggle".into(),
+            },
+            Some(focused),
+        );
+
+        let prefix = TerminalKey::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+        app.handle_terminal_key_headless(prefix);
+        assert_eq!(app.state.mode, Mode::Prefix);
+        app.handle_prefix_key(prefix);
+
+        assert_eq!(popup_rx.try_recv().unwrap().as_ref(), b"\x02");
+        assert!(tiled_rx.try_recv().is_err());
+        assert_eq!(app.state.mode, Mode::Terminal);
+    }
+
+    #[tokio::test]
+    async fn send_prefix_targets_plugin_pane_when_it_obscures_retained_scratch() {
+        let mut app = app_for_mouse_test();
+        let mut workspace = crate::workspace::Workspace::test_new("w1");
+        let workspace_id = workspace.id.clone();
+        let tiled = workspace.focused_pane_id().unwrap();
+        let plugin_pane = workspace.test_split(ratatui::layout::Direction::Horizontal);
+        let (tiled_runtime, mut tiled_rx) =
+            crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        let (plugin_runtime, mut plugin_rx) =
+            crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        workspace.tabs[0].runtimes.insert(tiled, tiled_runtime);
+        workspace.tabs[0]
+            .runtimes
+            .insert(plugin_pane, plugin_runtime);
+        workspace.tabs[0].layout.focus_pane(plugin_pane);
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.plugin_panes.insert(
+            plugin_pane,
+            crate::app::state::PluginPaneRecord {
+                plugin_id: "test.leap".into(),
+                entrypoint: "leap".into(),
+            },
+        );
+
+        let (popup_runtime, mut popup_rx) =
+            crate::terminal::TerminalRuntime::test_with_channel(40, 2);
+        app.install_test_popup_runtime(popup_runtime);
+        app.mark_test_popup_retained(
+            crate::app::state::RetainedScratchKey {
+                workspace_id,
+                plugin_id: "test.floax".into(),
+                action_id: "toggle".into(),
+            },
+            Some(tiled),
+        );
+        assert!(app.state.retained_scratch_is_obscured_by_plugin_pane());
+
+        let prefix = TerminalKey::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+        app.state.mode = Mode::Prefix;
+        app.handle_prefix_key(prefix);
+
+        assert_eq!(plugin_rx.try_recv().unwrap().as_ref(), b"\x02");
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+        assert_eq!(app.state.mode, Mode::Terminal);
+        assert!(app.state.popup_pane.is_some());
     }
 
     #[tokio::test]

@@ -145,6 +145,28 @@ CLI 的 `herdr api snapshot` 会把当前 `session.snapshot` 响应输出为 JSO
 
 客户端可以把 `offset_from_bottom == 0` 视为位于底部。
 
+### 复制模式跳转
+
+`pane.copy_mode_jump` 是给可视化选择器插件使用的一次性完成方法。先用
+`source: "visible"` 获取 `pane.read` 并保留其中的 `revision`,再保留 `pane.get`
+返回的 `scroll.offset_from_bottom`。把这些值和选中的可见单元格一起发送:
+
+```json
+{"id":"jump","method":"pane.copy_mode_jump","params":{"pane_id":"w1:p1","viewport_row":7,"viewport_col":12,"revision":42,"offset_from_bottom":3}}
+```
+
+`viewport_row` 是从 0 开始的可视终端行,因此软换行后的每一行都有自己的索引。
+`viewport_col` 是从 0 开始的终端单元格列,不是 UTF-8 字节或 Unicode 标量索引;
+宽字素会占用两个单元格。`revision` 用于检测终端输出和尺寸变化,
+`offset_from_bottom` 用于检测滚动位置变化。不匹配会返回
+`stale_pane_viewport`;单元格超出当前可视网格会返回 `invalid_params`。
+
+成功后 Herdr 会聚焦指定窗格,进入现有复制模式,并通过正常的绝对复制光标路径移动
+光标。响应为 `type: "pane_copy_mode_jump"`,并回显接受的窗格、单元格、revision
+和滚动偏移。该请求只允许从正常工作区视图发起,包括插件 popup 正在拥有输入的情况;
+如果另一个 Herdr 模态界面处于活动状态,会返回 `ui_busy`。当该 popup 在成功请求后
+退出时,复制模式会继续在来源窗格上保持活动。
+
 ### 实验性窗格图形
 
 窗格图形允许插件在窗格上放置图像数据。它们只在 `[experimental].kitty_graphics = true` 时可用;否则所有窗格图形方法都返回 `feature_disabled`。调用 `pane.graphics.info` 会返回所连接客户端的单元格像素宽度和高度,但不会创建图形层。`pane.graphics.set` 接受 `data_base64` 中的 `png`、`rgb` 或 `rgba` 数据,`pane.graphics.clear` 删除该图层。

@@ -38,6 +38,10 @@ pub(super) enum MouseAction {
         ws_idx: usize,
         pane_id: crate::layout::PaneId,
     },
+    FocusAgent {
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+    },
     FocusToastTarget,
     MoveWorkspace {
         source_ws_idx: usize,
@@ -528,7 +532,7 @@ impl AppState {
                             self.collapsed_agent_detail_target_at(mouse.row)
                         {
                             self.mode = Mode::Terminal;
-                            return Some(MouseAction::FocusPane { ws_idx, pane_id });
+                            return Some(MouseAction::FocusAgent { ws_idx, pane_id });
                         }
                         return None;
                     }
@@ -619,7 +623,7 @@ impl AppState {
                         self.agent_detail_target_at(mouse.row)
                     {
                         self.mode = Mode::Terminal;
-                        return Some(MouseAction::FocusPane { ws_idx, pane_id });
+                        return Some(MouseAction::FocusAgent { ws_idx, pane_id });
                     }
                 } else if let Some(info) = self.pane_at(mouse.column, mouse.row).cloned() {
                     if self.mode != Mode::Terminal {
@@ -1058,6 +1062,7 @@ impl AppState {
                         y: mouse.row,
                         list: MenuListState::new(0),
                     });
+                    let _ = self.stash_visible_retained_scratch(true);
                     self.mode = Mode::ContextMenu;
                 }
             }
@@ -1074,6 +1079,7 @@ impl AppState {
                         y: mouse.row,
                         list: MenuListState::new(0),
                     });
+                    let _ = self.stash_visible_retained_scratch(true);
                     self.mode = Mode::ContextMenu;
                 }
             }
@@ -1110,6 +1116,7 @@ impl AppState {
                         y: mouse.row,
                         list: MenuListState::new(0),
                     });
+                    let _ = self.stash_visible_retained_scratch(true);
                     self.mode = Mode::ContextMenu;
                 }
             }
@@ -1182,7 +1189,7 @@ impl AppState {
                 pane_id,
             }) => {
                 self.mode = Mode::Terminal;
-                return MobileMouseResult::Action(MouseAction::FocusPane { ws_idx, pane_id });
+                return MobileMouseResult::Action(MouseAction::FocusAgent { ws_idx, pane_id });
             }
             Some(crate::ui::MobileSwitcherTarget::Menu(action_idx)) => {
                 let actions = global_menu_actions(self);
@@ -1279,6 +1286,19 @@ impl AppState {
             && row < area.y + area.height
             && col >= area.x
             && col < area.x + area.width
+    }
+
+    pub(super) fn on_retained_scratch_ui_chrome(&self, col: u16, row: u16) -> bool {
+        if self.on_tab_bar(col, row) {
+            return true;
+        }
+        let sidebar = self.view.sidebar_rect;
+        sidebar.width > 0
+            && sidebar.height > 0
+            && col >= sidebar.x
+            && col < sidebar.x.saturating_add(sidebar.width)
+            && row >= sidebar.y
+            && row < sidebar.y.saturating_add(sidebar.height)
     }
 
     pub(super) fn on_tab_scroll_left_button(&self, col: u16, row: u16) -> bool {

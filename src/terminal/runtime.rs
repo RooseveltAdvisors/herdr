@@ -262,6 +262,10 @@ impl TerminalRuntime {
         self.0.scroll_metrics()
     }
 
+    pub(crate) fn content_revision(&self) -> u64 {
+        self.0.content_revision()
+    }
+
     pub(crate) fn search_text_matches(
         &self,
         query: &str,

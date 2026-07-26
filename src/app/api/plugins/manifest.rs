@@ -56,6 +56,8 @@ struct RawPluginManifestAction {
     #[serde(default)]
     contexts: Vec<crate::api::schema::PluginActionContext>,
     #[serde(default)]
+    retained_scratch: bool,
+    #[serde(default)]
     platforms: Option<Vec<RawPlatform>>,
     command: Vec<String>,
 }
@@ -401,6 +403,7 @@ fn normalize_manifest_action(
         title,
         description,
         contexts: action.contexts,
+        retained_scratch: action.retained_scratch,
         platforms,
         command,
     })

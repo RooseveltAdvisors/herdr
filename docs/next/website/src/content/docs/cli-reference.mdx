@@ -173,6 +173,7 @@ herdr pane edges [--pane ID|--current]
 herdr pane focus --direction left|right|up|down [--pane ID|--current]
 herdr pane resize --direction left|right|up|down [--amount FLOAT] [--pane ID|--current]
 herdr pane zoom [<pane_id>|--pane ID|--current] [--toggle|--on|--off]
+herdr pane copy-mode-jump <pane_id> --viewport-row N --viewport-col N --revision N --offset-from-bottom N
 herdr pane rename <pane_id> <label>|--clear
 herdr pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--focus] [--no-focus]
 herdr pane swap --direction left|right|up|down [--pane ID|--current]
@@ -193,7 +194,7 @@ After `pane move`, use `.result.move_result.pane.pane_id` for later commands. A 
 Read output:
 
 ```bash
-herdr pane read <pane_id> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi] [--raw]
+herdr pane read <pane_id> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi] [--raw] [--json]
 herdr pane read <pane_id> --source visible --ansi
 herdr pane read <pane_id> --source recent-unwrapped --lines 120
 ```
@@ -251,6 +252,14 @@ herdr pane release-agent <pane_id> \
 Those commands include `foreground_cwd` when Herdr can resolve the cwd of the foreground process controlling the pane. The existing `cwd` field remains the pane/workspace cwd used for labels and follow-cwd behavior.
 
 `pane get` and `pane list` include `scroll` when terminal scroll metrics are available. `scroll.offset_from_bottom == 0` means the pane is at the bottom of its scrollback.
+
+`pane copy-mode-jump` is the one-shot completion path for visual picker
+plugins. Pass the `revision` from `pane read --json` (or a raw API response) and the
+`offset_from_bottom` from the corresponding `pane.get` response. Rows are
+zero-based visual viewport rows, including soft-wrapped rows. Columns are
+zero-based terminal cells, so a wide glyph occupies two columns. Herdr rejects
+a stale viewport or an out-of-range cell instead of moving to a different
+location, then focuses the pane and leaves the user in copy mode at the target.
 
 Report display-only pane metadata without taking over semantic state:
 
@@ -426,6 +435,7 @@ Actions:
 ```bash
 herdr plugin action list [--plugin ID]
 herdr plugin action invoke <action_id> [--plugin ID]
+herdr plugin scratch toggle [--plugin ID] [--action ID] [--workspace ID] [--width SIZE] [--height SIZE]
 ```
 
 `plugin action invoke` starts the manifest command for an installed, enabled,
@@ -433,6 +443,15 @@ platform-compatible plugin action and prints the started command log record in
 the JSON response. Use the qualified action id (`plugin.id.action`) when more
 than one plugin uses the same action id. Local action ids cannot contain dots,
 so qualified ids remain unambiguous even when plugin ids contain dots.
+
+`plugin scratch toggle` creates, hides, or re-shows the calling action's
+workspace-local retained shell. Plugin actions normally omit identity flags:
+Herdr injects `HERDR_PLUGIN_ID`, `HERDR_PLUGIN_ACTION_ID`, and
+`HERDR_WORKSPACE_ID`. The action must declare `retained_scratch = true` in its
+manifest. Width and height accept cells or percentages and default to `80%`.
+While visible, the scratch is the effective plugin source and has an ephemeral
+pane ID accepted by `pane current`, `pane get`, `pane layout`, `pane
+process-info`, `pane read`, and `pane copy-mode-jump`.
 
 Logs:
 
