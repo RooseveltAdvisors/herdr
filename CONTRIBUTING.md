@@ -12,6 +12,10 @@ This guide exists so I can keep herdr manageable as a solo project and keep it f
 
 Using AI to write code is fine. Submitting code you do not understand is not.
 
+## Maintaining this downstream fork
+
+Keep downstream changes limited to required Roosevelt behavior, packaging, and governance. Sync the default branch by merging `ogulcancelik/herdr` through a reviewed pull request; do not rebase or force-push published branches. After fetching both remotes, branch from the downstream default branch, run `git merge --no-ff origin/master`, resolve only real downstream conflicts, and run `just check` before opening the sync PR.
+
 ## Herdr is opinionated
 
 Herdr has a specific direction for how it should look, feel, and work.
