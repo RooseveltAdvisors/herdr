@@ -5237,9 +5237,7 @@ last_pane = "prefix+tab"
         );
         assert!(!app.host_keyboard_report_all_requested());
 
-        assert!(app
-            .state
-            .focus_pane_in_workspace(active_ws_idx, focused));
+        assert!(app.state.focus_pane_in_workspace(active_ws_idx, focused));
         app.state.mode = Mode::Prefix;
         assert!(app.host_keyboard_report_all_requested());
         app.state.mode = Mode::Navigate;
