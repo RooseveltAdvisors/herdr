@@ -253,6 +253,43 @@ shell 插件可以从各个环境变量读取常用 id,或解析上下文 JSON �
 命令见 [CLI 参考](/zh-cn/docs/cli-reference/),原始请求结构见
 [socket API](/zh-cn/docs/socket-api/)。
 
+## 保留的临时 shell
+
+动作可以请求范围很窄的保留临时 shell 能力:
+
+```toml
+[[actions]]
+id = "toggle"
+title = "Toggle floating scratch"
+contexts = ["workspace"]
+retained_scratch = true
+command = ["sh", "toggle.sh"]
+```
+
+随后这个动作命令可以使用注入的插件、动作和工作区身份,而不需要接受任意 shell 命令:
+
+```sh
+exec "$HERDR_BIN_PATH" plugin scratch toggle --width 80% --height 80%
+```
+
+Herdr 会验证已安装且启用的动作声明了 `retained_scratch = true`。每个
+`(workspace, plugin, action)` 拥有一个交互式 shell PTY。toggle 会从聚焦窗格的
+cwd 创建并显示它,隐藏时不会停止 PTY,之后会显示同一个终端状态。切换工作区会自动
+隐藏该界面,shell 退出会清除所有者槽位,下一次 toggle 会启动新的 shell。整个会话
+同时只能显示一个弹出界面。保留临时 shell 只存在于运行时,Herdr 重启后不会恢复。
+
+显示时,该临时 shell 是有效的插件来源,并获得临时
+`<workspace>:scratch-<id>` 身份。可视化工具可以把这个身份用于
+`pane.current`、`pane.get`、`pane.layout`、`pane.process_info`、`pane.read` 和
+`pane.copy_mode_jump`;它不会加入 `pane.list`、持久化、Agent API 或窗格生命周期
+事件。复制模式会留在显示中的临时 shell 上。设置等 chrome 模式会自动隐藏它,
+而滚动区编辑会先捕获该临时 shell,再为编辑器覆盖层隐藏它。
+
+这个能力独立于 `placement = "popup"`。现有 popup 窗格仍是一次性命令:
+`popup.close` 会停止它们,前缀输入会原样转发。如果保留临时 shell 占用了弹出槽位
+时插件 popup 工具打开,Herdr 会把该工具作为临时 zoomed 覆盖层运行。覆盖层会以
+临时 shell 作为调用上下文,在不停止 PTY 的情况下遮住它,并在退出时重新显示。
+
 ## 窗格
 
 清单中窗格的 `placement` 默认为 `overlay`,它在活动窗格上方打开一个

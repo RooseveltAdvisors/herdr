@@ -145,6 +145,32 @@ CLI の `herdr api snapshot` は、クライアントやエージェントが簡
 
 クライアントは `offset_from_bottom == 0` を最下部にいる状態として扱えます。
 
+### コピーモードジャンプ
+
+`pane.copy_mode_jump` は、視覚ピッカープラグイン向けの一度きりの完了メソッドです。
+まず `source: "visible"` で `pane.read` を取得し、その `revision` を保持して、
+`pane.get` の `scroll.offset_from_bottom` も保持します。選択した可視セルと一緒に
+それらの値を送ります:
+
+```json
+{"id":"jump","method":"pane.copy_mode_jump","params":{"pane_id":"w1:p1","viewport_row":7,"viewport_col":12,"revision":42,"offset_from_bottom":3}}
+```
+
+`viewport_row` は 0 始まりの視覚ターミナル行なので、ソフトラップされた行も個別に
+数えます。`viewport_col` は 0 始まりのターミナルセル列で、UTF-8 バイト位置や
+Unicode スカラー位置ではありません。幅広の書記素は 2 セルを占めます。
+`revision` はターミナル出力とリサイズの変化を検出し、`offset_from_bottom` は
+スクロール位置の変化を検出します。不一致なら `stale_pane_viewport`、現在の可視
+グリッド外のセルなら `invalid_params` を返します。
+
+成功すると Herdr は指定ペインにフォーカスし、既存のコピーモードに入り、通常の
+絶対コピーカーソル経路でカーソルを移動します。レスポンスは
+`type: "pane_copy_mode_jump"` で、受け入れたペイン、セル、revision、スクロール
+オフセットをそのまま返します。このリクエストは通常のワークスペースビューからのみ
+許可され、プラグイン popup が入力を所有している場合も含まれます。他の Herdr
+モーダルが有効な場合は `ui_busy` を返します。成功後にその popup が終了しても、
+コピーモードはソースペイン上で有効なままです。
+
 ### 実験的なペイングラフィックス
 
 ペイングラフィックスを使うと、プラグインがペイン上に画像データを配置できます。`[experimental].kitty_graphics = true` の場合にのみ利用でき、それ以外ではすべてのペイングラフィックスメソッドが `feature_disabled` を返します。`pane.graphics.info` はグラフィックスレイヤーを作成せず、接続中クライアントのセルの幅と高さをピクセル単位で返します。`pane.graphics.set` は `data_base64` の `png`、`rgb`、`rgba` データを受け取り、`pane.graphics.clear` はレイヤーを削除します。
