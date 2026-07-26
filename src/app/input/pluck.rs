@@ -1,3 +1,4 @@
+// Pluck hint behavior modeled on tmux (c) Nicholas Marriott and contributors, ISC license.
 use std::{collections::HashMap, sync::OnceLock};
 
 use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
