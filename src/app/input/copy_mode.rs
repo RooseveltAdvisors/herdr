@@ -32,7 +32,6 @@ impl AppState {
         let Some(pane_id) = self.effective_focused_pane_id() else {
             return;
         };
-        let _ = self.stash_visible_retained_scratch(true);
         self.enter_copy_mode_for_pane(terminal_runtimes, pane_id);
     }
 

@@ -6147,6 +6147,77 @@ last_pane = "prefix+tab"
         }
     }
 
+    #[tokio::test]
+    async fn terminal_mode_retained_scratch_mouse_drag_selects_exact_clipboard_bytes() {
+        let (mut app, _tiled_pane_id, popup_pane_id, inner, mut tiled_rx, mut popup_rx) =
+            app_with_popup_screen(b"floax mouse copy", true);
+
+        for event in [
+            mouse_event(MouseEventKind::Down(MouseButton::Left), inner.x, inner.y),
+            mouse_event(
+                MouseEventKind::Drag(MouseButton::Left),
+                inner.x + 4,
+                inner.y,
+            ),
+            mouse_event(MouseEventKind::Up(MouseButton::Left), inner.x + 4, inner.y),
+        ] {
+            app.route_client_events(vec![crate::raw_input::RawInputEvent::Mouse(event)], true);
+        }
+
+        assert_eq!(clipboard_request_bytes(&mut app), b"floax");
+        assert!(app.state.selection.is_none());
+        assert_eq!(app.state.mode, Mode::Terminal);
+        assert_eq!(
+            app.state.popup_pane.as_ref().map(|popup| popup.pane_id),
+            Some(popup_pane_id)
+        );
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn retained_scratch_mouse_reporting_app_owns_full_gesture() {
+        let (mut app, _tiled_pane_id, _popup_pane_id, inner, mut tiled_rx, mut popup_rx) =
+            app_with_popup_screen(b"\x1b[?1002h\x1b[?1006hmouse app", true);
+
+        for event in [
+            mouse_event(
+                MouseEventKind::Down(MouseButton::Left),
+                inner.x + 2,
+                inner.y + 3,
+            ),
+            mouse_event(
+                MouseEventKind::Drag(MouseButton::Left),
+                inner.x + 3,
+                inner.y + 4,
+            ),
+            mouse_event(
+                MouseEventKind::Up(MouseButton::Left),
+                inner.x + 3,
+                inner.y + 4,
+            ),
+        ] {
+            app.route_client_events(vec![crate::raw_input::RawInputEvent::Mouse(event)], true);
+        }
+
+        assert_eq!(
+            popup_rx.try_recv().expect("popup mouse down"),
+            bytes::Bytes::from_static(b"\x1b[<0;3;4M")
+        );
+        assert_eq!(
+            popup_rx.try_recv().expect("popup mouse drag"),
+            bytes::Bytes::from_static(b"\x1b[<32;4;5M")
+        );
+        assert_eq!(
+            popup_rx.try_recv().expect("popup mouse up"),
+            bytes::Bytes::from_static(b"\x1b[<0;4;5m")
+        );
+        assert!(popup_rx.try_recv().is_err());
+        assert!(tiled_rx.try_recv().is_err());
+        assert!(app.state.selection.is_none());
+        assert!(app.event_rx.try_recv().is_err());
+    }
+
     /// Regression: mouse drag selection inside a copy-mode Floax scratch must select
     /// and copy the visible text, exactly like a mouse gesture on a tiled pane. Before
     /// the fix the gesture was swallowed and never selected or copied.
