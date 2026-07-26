@@ -5246,7 +5246,7 @@ last_pane = "prefix+tab"
 
         app.mark_test_popup_retained(
             crate::app::state::RetainedScratchKey {
-                workspace_id: "test".into(),
+                workspace_id: app.state.workspaces[0].id.clone(),
                 plugin_id: "test.floax".into(),
                 action_id: "toggle".into(),
             },
