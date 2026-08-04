@@ -1373,7 +1373,10 @@ impl HeadlessServer {
     fn reload_server_config(&mut self, notify_success: bool) -> crate::config::ConfigReloadReport {
         let server_keybindings = self.server_keybindings.clone();
         apply_keybindings(&mut self.app, &server_keybindings);
+        let kitty_graphics_was_enabled = self.app.state.kitty_graphics_enabled;
         let report = self.app.apply_config_from_disk(notify_success);
+        let kitty_graphics_was_disabled =
+            kitty_graphics_was_enabled && !self.app.state.kitty_graphics_enabled;
         self.app.take_config_reloaded_from_disk();
         self.server_keybindings = app_keybindings(&self.app);
         let (server_config_diagnostic, server_config_diagnostic_without_keybindings) =
@@ -1381,6 +1384,9 @@ impl HeadlessServer {
         self.server_config_diagnostic = server_config_diagnostic;
         self.server_config_diagnostic_without_keybindings =
             server_config_diagnostic_without_keybindings;
+        if kitty_graphics_was_disabled {
+            self.drain_client_config_reload_request_after_discarding_render();
+        }
         self.sync_foreground_client_state();
         report
     }
@@ -2357,11 +2363,51 @@ impl HeadlessServer {
     }
 
     fn drain_client_config_reload_request(&mut self) {
+        self.drain_client_config_reload_request_with_render_policy(false);
+    }
+
+    fn drain_client_config_reload_request_after_discarding_render(&mut self) {
+        self.drain_client_config_reload_request_with_render_policy(true);
+    }
+
+    fn drain_client_config_reload_request_with_render_policy(
+        &mut self,
+        discard_queued_render: bool,
+    ) {
         if !self.app.state.request_client_config_reload {
             return;
         }
         self.app.state.request_client_config_reload = false;
-        self.send_to_all_clients(ServerMessage::ReloadSoundConfig);
+        let serialized = match Self::frame_server_message(&ServerMessage::ReloadSoundConfig) {
+            Ok(framed) => framed,
+            Err(err) => {
+                warn!(err = %err, "failed to serialize client config reload");
+                return;
+            }
+        };
+
+        let mut broken_clients = Vec::new();
+        for (&client_id, client) in &mut self.clients {
+            let Some(writer) = &client.writer else {
+                continue;
+            };
+            let result = if discard_queued_render {
+                writer
+                    .control
+                    .send_after_discarding_render(serialized.clone())
+            } else {
+                writer.control.send(serialized.clone()).map(|()| false)
+            };
+            match result {
+                Ok(true) => client.request_repaint(),
+                Ok(false) => {}
+                Err(_) => broken_clients.push(client_id),
+            }
+        }
+
+        for client_id in broken_clients {
+            self.remove_client_and_resize_if_needed(client_id);
+        }
     }
 
     /// Encodes a server message into a length-prefixed frame.

@@ -1478,7 +1478,7 @@ pub struct AppState {
     pub request_submit_worktree_remove: bool,
     pub request_reload_config: bool,
     /// Set when the headless server should ask attached clients to reload
-    /// their client-local sound config from disk.
+    /// their client-local runtime config from disk.
     pub request_client_config_reload: bool,
     /// Set when UI interaction requested a clipboard write that must be
     /// handled by the outer App/event loop instead of directly from AppState.

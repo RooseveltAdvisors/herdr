@@ -134,6 +134,21 @@ impl ClientControlWriter {
             ClientControlTarget::Channel(sender) => sender.send(data),
         }
     }
+
+    /// Atomically drops a queued render before enqueueing a control message.
+    ///
+    /// The production writer queue uses this for graphics-disable reloads so a
+    /// pre-disable graphics frame cannot follow the reload control message.
+    pub(crate) fn send_after_discarding_render(
+        &self,
+        data: Vec<u8>,
+    ) -> Result<bool, SendError<Vec<u8>>> {
+        match &self.target {
+            ClientControlTarget::Queue(queue) => queue.send_control_after_discarding_render(data),
+            #[cfg(test)]
+            ClientControlTarget::Channel(sender) => sender.send(data).map(|()| false),
+        }
+    }
 }
 
 impl Clone for ClientRenderWriter {
@@ -230,6 +245,20 @@ impl ClientWriterQueue {
         state.control.push_back(data);
         self.ready.notify_one();
         Ok(())
+    }
+
+    fn send_control_after_discarding_render(
+        &self,
+        data: Vec<u8>,
+    ) -> Result<bool, SendError<Vec<u8>>> {
+        let mut state = self.lock_state();
+        if !state.writer_alive {
+            return Err(SendError(data));
+        }
+        let discarded_render = state.render.take().is_some();
+        state.control.push_back(data);
+        self.ready.notify_one();
+        Ok(discarded_render)
     }
 
     fn try_send_render(&self, data: Vec<u8>) -> Result<(), TrySendError<Vec<u8>>> {
@@ -931,6 +960,63 @@ mod tests {
             .expect("writer drained render slot")
         {
             ServerEvent::ClientWriterDrained { client_id } => assert_eq!(client_id, 9),
+            other => panic!("expected writer drained event, got {other:?}"),
+        }
+
+        drop(writer);
+        handle.join().expect("writer exits after senders drop");
+    }
+
+    #[test]
+    fn graphics_disable_reload_discards_queued_oversized_render_before_control() {
+        let (mut client_stream, server_stream, _path) =
+            local_stream_pair("client-writer-graphics-disable");
+        let (writer, queue) = test_queue_writer();
+        let queued_graphics = frame_server_message(&ServerMessage::Graphics {
+            bytes: vec![b'x'; MAX_FRAME_SIZE],
+        });
+        assert!(queued_graphics.len().saturating_sub(4) > MAX_FRAME_SIZE);
+        writer
+            .render
+            .try_send(queued_graphics)
+            .expect("queue pre-disable graphics render");
+
+        let discarded = writer
+            .control
+            .send_after_discarding_render(frame_server_message(&ServerMessage::ReloadSoundConfig))
+            .expect("queue graphics-disable reload");
+        assert!(discarded, "pre-disable graphics render should be discarded");
+        writer
+            .render
+            .try_send(frame_server_message(&ServerMessage::WindowTitle {
+                title: Some("disabled frame".into()),
+            }))
+            .expect("disabled render should use the freed slot");
+
+        let (server_event_tx, mut server_event_rx) = mpsc::channel(4);
+        let handle = std::thread::spawn(move || {
+            client_writer_loop(server_stream, 10, queue, server_event_tx);
+        });
+
+        match protocol::read_message(&mut client_stream, MAX_FRAME_SIZE)
+            .expect("read graphics-disable reload")
+        {
+            ServerMessage::ReloadSoundConfig => {}
+            other => panic!("expected reload control first, got {other:?}"),
+        }
+        match protocol::read_message(&mut client_stream, MAX_FRAME_SIZE)
+            .expect("read bounded post-disable render")
+        {
+            ServerMessage::WindowTitle { title } => {
+                assert_eq!(title.as_deref(), Some("disabled frame"));
+            }
+            other => panic!("expected post-disable render second, got {other:?}"),
+        }
+        match server_event_rx
+            .blocking_recv()
+            .expect("writer drained post-disable render")
+        {
+            ServerEvent::ClientWriterDrained { client_id } => assert_eq!(client_id, 10),
             other => panic!("expected writer drained event, got {other:?}"),
         }
 

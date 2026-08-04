@@ -1487,6 +1487,9 @@ impl App {
         if !invalid_section("experimental") {
             let was_kitty_graphics_enabled = self.state.kitty_graphics_enabled;
             self.state.kitty_graphics_enabled = config.experimental.kitty_graphics;
+            if was_kitty_graphics_enabled != config.experimental.kitty_graphics {
+                self.state.request_client_config_reload = true;
+            }
             crate::kitty_graphics::set_enabled(config.experimental.kitty_graphics);
             if was_kitty_graphics_enabled && !config.experimental.kitty_graphics {
                 let _ = crate::kitty_graphics::clear_all_host_graphics();

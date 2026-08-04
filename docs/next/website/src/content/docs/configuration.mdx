@@ -420,6 +420,8 @@ kitty_graphics = true
 
 Enable it only when testing terminal image behavior.
 
+After editing this setting, run `herdr server reload-config` to update already-attached local clients without reconnecting. Disabling it clears Kitty images those clients previously rendered. Direct terminal attaches keep graphics disabled.
+
 ## Agent session restore
 
 Herdr resumes supported Agent conversations after a server restart by default:

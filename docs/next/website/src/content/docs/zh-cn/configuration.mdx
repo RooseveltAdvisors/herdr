@@ -403,6 +403,8 @@ kitty_graphics = true
 
 仅在测试终端图像行为时启用。
 
+编辑此设置后运行 `herdr server reload-config`，已连接的本地客户端会在无需重新连接的情况下更新。禁用后，会清除这些客户端之前渲染的 Kitty graphics 图像。直接终端附加始终不会启用 Kitty graphics。
+
 ## 智能体会话恢复
 
 默认情况下，Herdr 会在服务器重启后恢复受支持的智能体对话：

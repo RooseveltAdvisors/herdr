@@ -5,8 +5,8 @@ mod support;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -111,6 +111,39 @@ fn spawn_client_process(
     }
 }
 
+fn spawn_named_process(
+    config_home: &PathBuf,
+    runtime_dir: &PathBuf,
+    session: &str,
+    command: &str,
+    size: PtySize,
+) -> SpawnedHerdr {
+    fs::create_dir_all(runtime_dir).unwrap();
+    register_runtime_dir(runtime_dir);
+    let pair = native_pty_system().openpty(size).unwrap();
+
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_herdr"));
+    cmd.arg("--session");
+    cmd.arg(session);
+    cmd.arg(command);
+    cmd.env("HERDR_DISABLE_SOUND", "1");
+    cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env("XDG_RUNTIME_DIR", runtime_dir);
+    cmd.env_remove("HERDR_SOCKET_PATH");
+    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("SHELL", "/bin/sh");
+    cmd.env_remove("HERDR_ENV");
+
+    let child = pair.slave.spawn_command(cmd).unwrap();
+    register_spawned_herdr_pid(child.process_id());
+    drop(pair.slave);
+
+    SpawnedHerdr {
+        _master: Some(pair.master),
+        child,
+    }
+}
+
 fn spawn_server(
     config_home: &PathBuf,
     runtime_dir: &PathBuf,
@@ -152,6 +185,14 @@ fn spawn_server(
         _master: Some(pair.master),
         child,
     }
+}
+
+fn named_session_socket(config_home: &Path, session: &str, name: &str) -> PathBuf {
+    config_home
+        .join(app_dir_name())
+        .join("sessions")
+        .join(session)
+        .join(name)
 }
 
 fn ping_socket(socket_path: &PathBuf) -> String {
@@ -291,6 +332,135 @@ fn frame_text(frame: &FrameWire) -> String {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[test]
+fn attached_client_refreshes_graphics_capability_after_config_reload() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let session = "gfx";
+    let config_dir = config_home.join(app_dir_name());
+    let api_socket = named_session_socket(&config_home, session, "herdr.sock");
+    let client_socket = named_session_socket(&config_home, session, "herdr-client.sock");
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::write(
+        config_dir.join("config.toml"),
+        "onboarding = false\n[experimental]\nkitty_graphics = false\n",
+    )
+    .unwrap();
+
+    let server = spawn_named_process(
+        &config_home,
+        &runtime_dir,
+        session,
+        "server",
+        PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+    );
+    wait_for_socket(&api_socket, Duration::from_secs(10));
+    wait_for_socket(&client_socket, Duration::from_secs(10));
+    let workspace = send_json_request(
+        &api_socket,
+        r#"{"id":"workspace","method":"workspace.create","params":{}}"#,
+    );
+    let pane_id = workspace["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .expect("workspace should have a root pane");
+    let graphics_info = |id: &str| {
+        send_json_request(
+            &api_socket,
+            &format!(
+                r#"{{"id":"{id}","method":"pane.graphics.info","params":{{"pane_id":"{pane_id}"}}}}"#
+            ),
+        )
+    };
+    let mut client = spawn_named_process(
+        &config_home,
+        &runtime_dir,
+        session,
+        "client",
+        PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 720,
+            pixel_height: 432,
+        },
+    );
+    let mut client_output = client
+        ._master
+        .as_ref()
+        .expect("thin client master")
+        .try_clone_reader()
+        .expect("clone client PTY reader");
+    let (client_output_tx, client_output_rx) = mpsc::channel();
+    let client_output_thread = thread::spawn(move || {
+        let mut buffer = [0_u8; 4096];
+        loop {
+            match client_output.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    if client_output_tx.send(buffer[..read].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    client_output_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("thin client should render its initial frame");
+    let marker = "client-attach-ready";
+    let sent_marker = send_json_request(
+        &api_socket,
+        &format!(
+            r#"{{"id":"marker","method":"pane.send_text","params":{{"pane_id":"{pane_id}","text":"printf '{marker}\\n'\n"}}}}"#
+        ),
+    );
+    assert_eq!(sent_marker["result"]["type"], "ok");
+    client_output_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("thin client should render pane output before config reload");
+    let before = graphics_info("before");
+    assert_eq!(before["error"]["code"], "feature_disabled");
+
+    fs::write(
+        config_dir.join("config.toml"),
+        "onboarding = false\n[experimental]\nkitty_graphics = true\n",
+    )
+    .unwrap();
+    let reloaded = send_json_request(
+        &api_socket,
+        r#"{"id":"reload","method":"server.reload_config","params":{}}"#,
+    );
+    assert_eq!(reloaded["result"]["status"], "applied");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let after = loop {
+        let response = graphics_info("after");
+        if response["result"]["cell_width_px"] == 9 && response["result"]["cell_height_px"] == 18 {
+            break response;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "attached client did not refresh graphics geometry after reload: {response}"
+        );
+        thread::sleep(Duration::from_millis(25));
+    };
+    assert_eq!(after["result"]["type"], "pane_graphics_info");
+    assert!(
+        client.child.try_wait().unwrap().is_none(),
+        "the original client should remain attached"
+    );
+
+    drop(client);
+    client_output_thread.join().unwrap();
+    cleanup_spawned_herdr(server, base);
+}
 
 #[test]
 fn client_connects_and_receives_frame() {

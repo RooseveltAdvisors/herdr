@@ -17,7 +17,7 @@ mod input;
 use std::collections::HashSet;
 use std::io::{self, BufRead, Write as _};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use base64::Engine;
@@ -1309,6 +1309,7 @@ async fn run_client_loop(
     };
     debug!(?negotiated_encoding, "client render encoding active");
     let host_mouse_capture_active = Arc::new(AtomicBool::new(state.mouse_capture_active));
+    let kitty_graphics_enabled = Arc::new(AtomicBool::new(state.kitty_graphics_enabled));
 
     // Channel for events from the stdin, resize, and server reader threads.
     let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<ClientLoopEvent>(256);
@@ -1335,27 +1336,31 @@ async fn run_client_loop(
     // Spawn the resize poller thread.
     let resize_quit = should_quit.clone();
     let resize_tx = event_tx.clone();
-    let kitty_graphics_enabled = state.kitty_graphics_enabled;
+    let resize_kitty_graphics_enabled = kitty_graphics_enabled.clone();
     std::thread::spawn(move || {
-        resize_poll_loop(resize_tx, cols, rows, kitty_graphics_enabled, &resize_quit);
+        resize_poll_loop(
+            resize_tx,
+            cols,
+            rows,
+            &resize_kitty_graphics_enabled,
+            &resize_quit,
+        );
     });
 
     // Spawn the server reader thread (blocking reads from the socket).
     // Clone the stream's file descriptor so we can read from a blocking stream.
     let server_read_quit = should_quit.clone();
     let server_read_tx = event_tx.clone();
+    let server_read_kitty_graphics_enabled = kitty_graphics_enabled.clone();
+    let (reload_ack_tx, reload_ack_rx) = mpsc::channel();
     let read_stream = stream.try_clone().map_err(ClientError::ConnectionFailed)?;
     std::thread::spawn(move || {
-        let max_frame_size = if kitty_graphics_enabled {
-            MAX_GRAPHICS_FRAME_SIZE
-        } else {
-            MAX_FRAME_SIZE
-        };
         server_reader_thread(
             read_stream,
             server_read_tx,
             &server_read_quit,
-            max_frame_size,
+            &server_read_kitty_graphics_enabled,
+            reload_ack_rx,
         );
     });
 
@@ -1578,13 +1583,37 @@ async fn run_client_loop(
                     let _ = io::stdout().flush();
                 }
                 ServerMessage::ReloadSoundConfig => {
-                    reload_local_client_config(
+                    let direct_attach = state.attach_escape.is_some();
+                    let mut stdout = io::stdout();
+                    let kitty_graphics_changed = reload_local_client_config_or_abort(
                         &mut state.sound_config,
                         &mut state.redraw_on_focus_gained,
                         &mut state.draw_host_cursor,
+                        &mut state.kitty_graphics_enabled,
+                        direct_attach,
+                        should_quit.as_ref(),
                         #[cfg(unix)]
                         &mut state.remote_image_paste_key,
-                    );
+                        &mut stdout,
+                    )?;
+                    if kitty_graphics_changed {
+                        kitty_graphics_enabled
+                            .store(state.kitty_graphics_enabled, Ordering::Release);
+                        let (cols, rows, cell_width_px, cell_height_px) =
+                            current_terminal_geometry(state.kitty_graphics_enabled);
+                        state.reported_size = (cols, rows);
+                        state.request_repaint();
+                        let resize = ClientMessage::Resize {
+                            cols,
+                            rows,
+                            cell_width_px,
+                            cell_height_px,
+                        };
+                        if let Err(err) = write_to_server(&mut write_stream, &resize) {
+                            return Err(ClientError::ConnectionLost(err));
+                        }
+                    }
+                    let _ = reload_ack_tx.send(());
                 }
                 ServerMessage::MouseCapture { enabled } => {
                     let desired = enabled;
@@ -1647,7 +1676,8 @@ fn server_reader_thread(
     mut stream: LocalStream,
     event_tx: tokio::sync::mpsc::Sender<ClientLoopEvent>,
     should_quit: &Arc<AtomicBool>,
-    max_frame_size: usize,
+    kitty_graphics_enabled: &AtomicBool,
+    reload_ack_rx: mpsc::Receiver<()>,
 ) {
     // Ensure the read stream is in blocking mode to avoid WouldBlock errors
     // from read_exact inside read_message. The stream should already be
@@ -1663,12 +1693,18 @@ fn server_reader_thread(
             break;
         }
 
+        let max_frame_size =
+            server_frame_size_limit(kitty_graphics_enabled.load(Ordering::Acquire));
         match protocol::read_message(&mut stream, max_frame_size) {
             Ok(msg) => {
+                let wait_for_reload = matches!(&msg, ServerMessage::ReloadSoundConfig);
                 if event_tx
                     .blocking_send(ClientLoopEvent::ServerMessage(msg))
                     .is_err()
                 {
+                    break; // Main loop gone.
+                }
+                if wait_for_reload && reload_ack_rx.recv().is_err() {
                     break; // Main loop gone.
                 }
             }
@@ -1722,35 +1758,111 @@ fn client_remote_image_paste_key(
     }
 }
 
+fn server_frame_size_limit(kitty_graphics_enabled: bool) -> usize {
+    if kitty_graphics_enabled {
+        MAX_GRAPHICS_FRAME_SIZE
+    } else {
+        MAX_FRAME_SIZE
+    }
+}
+
 fn reload_local_client_config(
     sound_config: &mut crate::config::SoundConfig,
     redraw_on_focus_gained: &mut bool,
     draw_host_cursor: &mut bool,
+    kitty_graphics_enabled: &mut bool,
+    direct_attach: bool,
     #[cfg(unix)] remote_image_paste_key: &mut Option<(
         crossterm::event::KeyCode,
         crossterm::event::KeyModifiers,
     )>,
-) {
+    graphics_writer: &mut impl io::Write,
+) -> io::Result<bool> {
     match crate::config::load_live_config() {
         Ok(loaded) => {
-            for diagnostic in loaded.config.ui.sound.diagnostics() {
-                warn!(diagnostic = %diagnostic, "local sound config diagnostic");
+            let ui_valid = !loaded
+                .invalid_sections
+                .iter()
+                .any(|section| section == "ui");
+            let experimental_valid = !loaded
+                .invalid_sections
+                .iter()
+                .any(|section| section == "experimental");
+            #[cfg(unix)]
+            let remote_valid = !loaded
+                .invalid_sections
+                .iter()
+                .any(|section| section == "remote");
+            #[cfg(unix)]
+            let loaded_remote_image_paste_key =
+                remote_valid.then(|| client_remote_image_paste_key(&loaded.config));
+
+            if ui_valid {
+                for diagnostic in loaded.config.ui.sound.diagnostics() {
+                    warn!(diagnostic = %diagnostic, "local sound config diagnostic");
+                }
+                *sound_config = loaded.config.ui.sound;
+                *redraw_on_focus_gained = loaded.config.ui.redraw_on_focus_gained;
+                *draw_host_cursor = should_draw_host_cursor(loaded.config.ui.host_cursor);
             }
+
+            let next_kitty_graphics_enabled = if experimental_valid {
+                loaded.config.experimental.kitty_graphics && !direct_attach
+            } else {
+                *kitty_graphics_enabled
+            };
+            let kitty_graphics_changed = *kitty_graphics_enabled != next_kitty_graphics_enabled;
+            if experimental_valid && *kitty_graphics_enabled && !next_kitty_graphics_enabled {
+                if let Err(err) = clear_received_kitty_graphics(graphics_writer) {
+                    warn!(error = %err, "failed to clear client Kitty graphics during config reload");
+                    return Err(err);
+                }
+            }
+            *kitty_graphics_enabled = next_kitty_graphics_enabled;
             #[cfg(unix)]
-            let loaded_remote_image_paste_key = client_remote_image_paste_key(&loaded.config);
-            *sound_config = loaded.config.ui.sound;
-            *redraw_on_focus_gained = loaded.config.ui.redraw_on_focus_gained;
-            *draw_host_cursor = should_draw_host_cursor(loaded.config.ui.host_cursor);
-            #[cfg(unix)]
-            {
+            if let Some(loaded_remote_image_paste_key) = loaded_remote_image_paste_key {
                 *remote_image_paste_key = loaded_remote_image_paste_key;
             }
-            debug!("reloaded local client config");
+            debug!(
+                kitty_graphics_enabled = *kitty_graphics_enabled,
+                kitty_graphics_changed, "reloaded local client config"
+            );
+            Ok(kitty_graphics_changed)
         }
         Err(diagnostics) => {
             warn!(diagnostics = ?diagnostics, "failed to reload local client config; keeping current client config");
+            Ok(false)
         }
     }
+}
+
+fn reload_local_client_config_or_abort(
+    sound_config: &mut crate::config::SoundConfig,
+    redraw_on_focus_gained: &mut bool,
+    draw_host_cursor: &mut bool,
+    kitty_graphics_enabled: &mut bool,
+    direct_attach: bool,
+    should_quit: &AtomicBool,
+    #[cfg(unix)] remote_image_paste_key: &mut Option<(
+        crossterm::event::KeyCode,
+        crossterm::event::KeyModifiers,
+    )>,
+    graphics_writer: &mut impl io::Write,
+) -> Result<bool, ClientError> {
+    reload_local_client_config(
+        sound_config,
+        redraw_on_focus_gained,
+        draw_host_cursor,
+        kitty_graphics_enabled,
+        direct_attach,
+        #[cfg(unix)]
+        remote_image_paste_key,
+        graphics_writer,
+    )
+    .map_err(|err| {
+        should_quit.store(true, Ordering::Release);
+        ClientError::ConnectionLost(err)
+    })
 }
 
 fn handle_notify(
@@ -2017,22 +2129,33 @@ fn record_received_kitty_graphics(bytes: &[u8]) {
         return;
     }
     let set = RECEIVED_KITTY_GRAPHICS_IDS.get_or_init(|| Mutex::new(HashSet::new()));
-    if let Ok(mut set) = set.lock() {
-        set.extend(ids);
-    }
+    let mut set = match set.lock() {
+        Ok(set) => set,
+        Err(poisoned) => {
+            warn!("Kitty graphics ownership tracker lock was poisoned; recovering");
+            poisoned.into_inner()
+        }
+    };
+    set.extend(ids);
 }
 
 fn clear_received_kitty_graphics(mut writer: impl io::Write) -> io::Result<()> {
     let Some(set) = RECEIVED_KITTY_GRAPHICS_IDS.get() else {
         return Ok(());
     };
-    let Ok(mut set) = set.lock() else {
-        return Ok(());
+    let mut set = match set.lock() {
+        Ok(set) => set,
+        Err(poisoned) => {
+            warn!("Kitty graphics ownership tracker lock was poisoned; recovering");
+            poisoned.into_inner()
+        }
     };
-    for id in set.drain() {
+    for id in set.iter() {
         write!(writer, "\x1b_Ga=d,d=I,i={id},q=2;\x1b\\")?;
     }
-    writer.flush()
+    writer.flush()?;
+    set.clear();
+    Ok(())
 }
 
 fn kitty_graphics_image_ids(bytes: &[u8]) -> Vec<u32> {
@@ -2115,12 +2238,12 @@ fn resize_poll_loop(
     resize_tx: tokio::sync::mpsc::Sender<ClientLoopEvent>,
     initial_cols: u16,
     initial_rows: u16,
-    kitty_graphics_enabled: bool,
+    kitty_graphics_enabled: &AtomicBool,
     should_quit: &Arc<AtomicBool>,
 ) {
     crate::platform::watch_terminal_resize_signal();
     let (_, _, initial_cell_width, initial_cell_height) =
-        current_terminal_geometry(kitty_graphics_enabled);
+        current_terminal_geometry(kitty_graphics_enabled.load(Ordering::Acquire));
     let mut last_size = (
         initial_cols,
         initial_rows,
@@ -2130,7 +2253,7 @@ fn resize_poll_loop(
     while !should_quit.load(Ordering::Acquire) {
         std::thread::sleep(Duration::from_millis(100));
         let signalled = crate::platform::take_terminal_resize_signal();
-        let new_size = current_terminal_geometry(kitty_graphics_enabled);
+        let new_size = current_terminal_geometry(kitty_graphics_enabled.load(Ordering::Acquire));
         if resize_report_required(signalled, new_size, last_size) {
             last_size = new_size;
             if resize_tx
@@ -2181,6 +2304,11 @@ mod tests {
     fn env_lock() -> &'static Mutex<()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         LOCK.get_or_init(|| Mutex::new(()))
+    }
+
+    fn kitty_graphics_tracker_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
     }
 
     #[test]
@@ -2432,12 +2560,66 @@ mod tests {
 
     #[test]
     fn kitty_graphics_cleanup_deletes_tracked_images_not_all_images() {
+        let _tracker_guard = kitty_graphics_tracker_lock();
         record_received_kitty_graphics(b"\x1b_Ga=t,i=123,q=2;AAAA\x1b\\");
+        record_received_kitty_graphics(b"\x1b_Ga=t,i=124,q=2;BBBB\x1b\\");
         let mut output = Vec::new();
         clear_received_kitty_graphics(&mut output).unwrap();
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains("a=d,d=I,i=123"));
+        assert!(text.contains("a=d,d=I,i=124"));
         assert!(!text.contains("d=A"));
+    }
+
+    struct FailingGraphicsWriter {
+        fail_write: bool,
+        fail_flush: bool,
+        flush_attempted: bool,
+        bytes: Vec<u8>,
+    }
+
+    impl FailingGraphicsWriter {
+        fn write_failure() -> Self {
+            Self {
+                fail_write: true,
+                fail_flush: false,
+                flush_attempted: false,
+                bytes: Vec::new(),
+            }
+        }
+
+        fn flush_failure() -> Self {
+            Self {
+                fail_write: false,
+                fail_flush: true,
+                flush_attempted: false,
+                bytes: Vec::new(),
+            }
+        }
+    }
+
+    impl io::Write for FailingGraphicsWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if self.fail_write {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "graphics cleanup write failed",
+                ));
+            }
+            self.bytes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.flush_attempted = true;
+            if self.fail_flush {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "graphics cleanup flush failed",
+                ));
+            }
+            Ok(())
+        }
     }
 
     #[test]
@@ -2802,6 +2984,7 @@ mod tests {
     #[test]
     fn reload_local_client_config_refreshes_local_client_presentation_state() {
         let _guard = crate::config::test_config_env_lock().lock().unwrap();
+        let _tracker_guard = kitty_graphics_tracker_lock();
         let path = std::env::temp_dir().join(format!(
             "herdr-client-config-reload-{}-{}.toml",
             std::process::id(),
@@ -2812,7 +2995,7 @@ mod tests {
         ));
         std::fs::write(
             &path,
-            "[ui]\nredraw_on_focus_gained = false\nhost_cursor = \"drawn\"\n",
+            "[ui]\nredraw_on_focus_gained = false\nhost_cursor = \"drawn\"\n[experimental]\nkitty_graphics = true\n",
         )
         .unwrap();
         let path_string = path.to_string_lossy().to_string();
@@ -2820,20 +3003,207 @@ mod tests {
         let mut sound_config = crate::config::SoundConfig::default();
         let mut redraw_on_focus_gained = true;
         let mut draw_host_cursor = false;
+        let mut kitty_graphics_enabled = false;
         #[cfg(unix)]
         let mut remote_image_paste_key = None;
+        let mut graphics_output = io::sink();
 
-        reload_local_client_config(
+        let kitty_graphics_changed = reload_local_client_config(
             &mut sound_config,
             &mut redraw_on_focus_gained,
             &mut draw_host_cursor,
+            &mut kitty_graphics_enabled,
+            false,
             #[cfg(unix)]
             &mut remote_image_paste_key,
+            &mut graphics_output,
         );
+        let kitty_graphics_changed = kitty_graphics_changed.unwrap();
 
         assert!(!redraw_on_focus_gained);
         assert!(draw_host_cursor);
+        assert!(kitty_graphics_changed);
+        assert!(kitty_graphics_enabled);
+
+        std::fs::write(&path, "[experimental]\nkitty_graphics = \"yes\"\n").unwrap();
+        let kitty_graphics_changed = reload_local_client_config(
+            &mut sound_config,
+            &mut redraw_on_focus_gained,
+            &mut draw_host_cursor,
+            &mut kitty_graphics_enabled,
+            false,
+            #[cfg(unix)]
+            &mut remote_image_paste_key,
+            &mut graphics_output,
+        );
+        let kitty_graphics_changed = kitty_graphics_changed.unwrap();
+
+        assert!(!kitty_graphics_changed);
+        assert!(kitty_graphics_enabled);
+
+        record_received_kitty_graphics(b"\x1b_Ga=t,i=456,q=2;AAAA\x1b\\");
+        std::fs::write(&path, "[experimental]\nkitty_graphics = false\n").unwrap();
+        let kitty_graphics_changed = reload_local_client_config(
+            &mut sound_config,
+            &mut redraw_on_focus_gained,
+            &mut draw_host_cursor,
+            &mut kitty_graphics_enabled,
+            false,
+            #[cfg(unix)]
+            &mut remote_image_paste_key,
+            &mut graphics_output,
+        );
+        let kitty_graphics_changed = kitty_graphics_changed.unwrap();
+
+        assert!(kitty_graphics_changed);
+        assert!(!kitty_graphics_enabled);
+        assert!(
+            RECEIVED_KITTY_GRAPHICS_IDS
+                .get()
+                .expect("tracked Kitty graphics IDs")
+                .lock()
+                .expect("Kitty graphics ID lock")
+                .is_empty(),
+            "graphics cleanup should complete before the reload is acknowledged"
+        );
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn graphics_reload_write_failure_propagates_without_ack_or_state_transition() {
+        let _guard = crate::config::test_config_env_lock().lock().unwrap();
+        let _tracker_guard = kitty_graphics_tracker_lock();
+        let path = std::env::temp_dir().join(format!(
+            "herdr-client-config-reload-write-failure-{}-{}.toml",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, "[experimental]\nkitty_graphics = true\n").unwrap();
+        let path_string = path.to_string_lossy().to_string();
+        let _env = EnvVarGuard::set(crate::config::CONFIG_PATH_ENV_VAR, &path_string);
+        let mut sound_config = crate::config::SoundConfig::default();
+        let mut redraw_on_focus_gained = true;
+        let mut draw_host_cursor = false;
+        let mut kitty_graphics_enabled = true;
+        #[cfg(unix)]
+        let mut remote_image_paste_key = None;
+        let should_quit = AtomicBool::new(false);
+        let mut writer = FailingGraphicsWriter::write_failure();
+        record_received_kitty_graphics(b"\x1b_Ga=t,i=456,q=2;AAAA\x1b\\");
+        std::fs::write(&path, "[experimental]\nkitty_graphics = false\n").unwrap();
+
+        let (ack_tx, ack_rx) = mpsc::channel();
+        let client_result = reload_local_client_config_or_abort(
+            &mut sound_config,
+            &mut redraw_on_focus_gained,
+            &mut draw_host_cursor,
+            &mut kitty_graphics_enabled,
+            false,
+            &should_quit,
+            #[cfg(unix)]
+            &mut remote_image_paste_key,
+            &mut writer,
+        );
+        if client_result.is_ok() {
+            ack_tx.send(()).unwrap();
+        }
+
+        assert!(matches!(
+            &client_result,
+            Err(ClientError::ConnectionLost(_))
+        ));
+        assert!(ack_rx.try_recv().is_err());
+        assert!(should_quit.load(Ordering::Acquire));
+        assert!(kitty_graphics_enabled);
+        assert_eq!(server_frame_size_limit(true), MAX_GRAPHICS_FRAME_SIZE);
+        assert!(RECEIVED_KITTY_GRAPHICS_IDS
+            .get()
+            .expect("tracked Kitty graphics IDs")
+            .lock()
+            .expect("Kitty graphics ID lock")
+            .contains(&456));
+
+        let mut retry_output = Vec::new();
+        clear_received_kitty_graphics(&mut retry_output).unwrap();
+        assert!(String::from_utf8(retry_output)
+            .unwrap()
+            .contains("a=d,d=I,i=456"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn graphics_reload_flush_failure_propagates_without_ack_or_state_transition() {
+        let _guard = crate::config::test_config_env_lock().lock().unwrap();
+        let _tracker_guard = kitty_graphics_tracker_lock();
+        let path = std::env::temp_dir().join(format!(
+            "herdr-client-config-reload-flush-failure-{}-{}.toml",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, "[experimental]\nkitty_graphics = true\n").unwrap();
+        let path_string = path.to_string_lossy().to_string();
+        let _env = EnvVarGuard::set(crate::config::CONFIG_PATH_ENV_VAR, &path_string);
+        let mut sound_config = crate::config::SoundConfig::default();
+        let mut redraw_on_focus_gained = true;
+        let mut draw_host_cursor = false;
+        let mut kitty_graphics_enabled = true;
+        #[cfg(unix)]
+        let mut remote_image_paste_key = None;
+        let should_quit = AtomicBool::new(false);
+        let mut writer = FailingGraphicsWriter::flush_failure();
+        record_received_kitty_graphics(b"\x1b_Ga=t,i=457,q=2;AAAA\x1b\\");
+        std::fs::write(&path, "[experimental]\nkitty_graphics = false\n").unwrap();
+
+        let (ack_tx, ack_rx) = mpsc::channel();
+        let client_result = reload_local_client_config_or_abort(
+            &mut sound_config,
+            &mut redraw_on_focus_gained,
+            &mut draw_host_cursor,
+            &mut kitty_graphics_enabled,
+            false,
+            &should_quit,
+            #[cfg(unix)]
+            &mut remote_image_paste_key,
+            &mut writer,
+        );
+        if client_result.is_ok() {
+            ack_tx.send(()).unwrap();
+        }
+
+        assert!(matches!(
+            &client_result,
+            Err(ClientError::ConnectionLost(_))
+        ));
+        assert!(ack_rx.try_recv().is_err());
+        assert!(should_quit.load(Ordering::Acquire));
+        assert!(writer.flush_attempted);
+        assert!(kitty_graphics_enabled);
+        assert_eq!(server_frame_size_limit(true), MAX_GRAPHICS_FRAME_SIZE);
+        assert!(RECEIVED_KITTY_GRAPHICS_IDS
+            .get()
+            .expect("tracked Kitty graphics IDs")
+            .lock()
+            .expect("Kitty graphics ID lock")
+            .contains(&457));
+
+        let mut retry_output = Vec::new();
+        clear_received_kitty_graphics(&mut retry_output).unwrap();
+        assert!(String::from_utf8(retry_output)
+            .unwrap()
+            .contains("a=d,d=I,i=457"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn server_frame_limit_tracks_kitty_graphics_capability() {
+        assert_eq!(server_frame_size_limit(false), MAX_FRAME_SIZE);
+        assert_eq!(server_frame_size_limit(true), MAX_GRAPHICS_FRAME_SIZE);
     }
 
     #[test]
