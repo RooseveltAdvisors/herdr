@@ -45,9 +45,7 @@ impl App {
             .direct_attach_resize_locks
             .remove(&popup.terminal_id);
         self.state.terminals.remove(&popup.terminal_id);
-        if let Some(runtime) = self.terminal_runtimes.remove(&popup.terminal_id) {
-            runtime.shutdown();
-        }
+        self.shutdown_terminal_runtime(popup.terminal_id);
         if self.state.active.is_some() {
             self.state.settle_terminal_mode_after_focus();
         } else {
@@ -56,8 +54,7 @@ impl App {
         if was_retained_scratch {
             self.emit_active_session_surface_layout_updated();
         }
-        self.render_dirty
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.render_dirty.request_generic();
         self.render_notify.notify_one();
         true
     }
@@ -72,8 +69,7 @@ impl App {
             self.state.mode = Mode::Navigate;
         }
         self.emit_active_session_surface_layout_updated();
-        self.render_dirty
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.render_dirty.request_generic();
         self.render_notify.notify_one();
         true
     }
@@ -93,8 +89,7 @@ impl App {
         }
         self.state.mode = mode;
         self.emit_active_session_surface_layout_updated();
-        self.render_dirty
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.render_dirty.request_generic();
         self.render_notify.notify_one();
         true
     }
@@ -117,9 +112,7 @@ impl App {
                 .direct_attach_resize_locks
                 .remove(&scratch.terminal_id);
             self.state.terminals.remove(&scratch.terminal_id);
-            if let Some(runtime) = self.terminal_runtimes.remove(&scratch.terminal_id) {
-                runtime.shutdown();
-            }
+            self.shutdown_terminal_runtime(scratch.terminal_id);
             return false;
         }
         let return_focus = self
@@ -137,8 +130,7 @@ impl App {
         });
         self.state.mode = Mode::Terminal;
         self.emit_active_session_surface_layout_updated();
-        self.render_dirty
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.render_dirty.request_generic();
         self.render_notify.notify_one();
         true
     }
@@ -159,11 +151,8 @@ impl App {
             .direct_attach_resize_locks
             .remove(&scratch.terminal_id);
         self.state.terminals.remove(&scratch.terminal_id);
-        if let Some(runtime) = self.terminal_runtimes.remove(&scratch.terminal_id) {
-            runtime.shutdown();
-        }
-        self.render_dirty
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.shutdown_terminal_runtime(scratch.terminal_id);
+        self.render_dirty.request_generic();
         self.render_notify.notify_one();
         true
     }
@@ -211,6 +200,7 @@ impl App {
                     crate::pane::AgentDetection::Disabled,
                     app.state.pane_scrollback_limit_bytes,
                     app.state.host_terminal_theme,
+                    app.state.host_terminal_appearance,
                     app.event_tx.clone(),
                     app.render_notify.clone(),
                     app.render_dirty.clone(),
@@ -243,6 +233,7 @@ impl App {
                     crate::pane::AgentDetection::Disabled,
                     app.state.pane_scrollback_limit_bytes,
                     app.state.host_terminal_theme,
+                    app.state.host_terminal_appearance,
                     app.event_tx.clone(),
                     app.render_notify.clone(),
                     app.render_dirty.clone(),
@@ -270,6 +261,7 @@ impl App {
                     cwd,
                     app.state.pane_scrollback_limit_bytes,
                     app.state.host_terminal_theme,
+                    app.state.host_terminal_appearance,
                     crate::pane::PaneShellConfig::new(
                         &app.state.default_shell,
                         app.state.shell_mode,
