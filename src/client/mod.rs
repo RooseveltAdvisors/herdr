@@ -752,6 +752,7 @@ fn do_handshake(
     // Send Hello.
     let hello = ClientMessage::Hello {
         version: PROTOCOL_VERSION,
+        expected_generation: crate::session::expected_generation(),
         cols,
         rows,
         cell_width_px,

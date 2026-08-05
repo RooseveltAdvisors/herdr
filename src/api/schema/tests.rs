@@ -191,6 +191,25 @@ fn request_round_trips_for_server_stop() {
 }
 
 #[test]
+fn request_round_trips_for_server_generation_guard() {
+    let request = Request {
+        id: "req_guarded".into(),
+        method: Method::WorkspaceList(EmptyParams::default()),
+    }
+    .with_expected_generation(Some("52734bb2-c894-4f21-a152-b88bced223bf".into()));
+
+    let json = serde_json::to_value(&request).unwrap();
+    assert_eq!(json["method"], "server.with_generation");
+    assert_eq!(
+        json["params"]["expected_generation"],
+        "52734bb2-c894-4f21-a152-b88bced223bf"
+    );
+    assert_eq!(json["params"]["request"]["method"], "workspace.list");
+    let restored: Request = serde_json::from_value(json).unwrap();
+    assert_eq!(restored, request);
+}
+
+#[test]
 fn request_round_trips_for_server_reload_config() {
     let request = Request {
         id: "req_reload".into(),
@@ -660,6 +679,7 @@ fn success_response_round_trips() {
         result: ResponseResult::Pong {
             version: "0.1.2".into(),
             protocol: 6,
+            generation: Some("123e4567-e89b-12d3-a456-426614174000".into()),
             capabilities: Some(ServerCapabilities {
                 live_handoff: true,
                 detached_server_daemon: true,

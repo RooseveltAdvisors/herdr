@@ -119,6 +119,7 @@ fn client_protocol_accepts_hello(socket_path: &Path) -> io::Result<bool> {
 
     let hello = crate::protocol::ClientMessage::Hello {
         version: crate::protocol::PROTOCOL_VERSION,
+        expected_generation: None,
         cols: 80,
         rows: 24,
         cell_width_px: 0,
@@ -295,6 +296,11 @@ pub fn auto_detect_launch() -> io::Result<()> {
         validate_running_server_compatibility()?;
         info!("server already running, attaching as client");
     } else {
+        if crate::session::expected_generation().is_some() {
+            return Err(io::Error::other(
+                "generation_mismatch: the expected server generation is not running",
+            ));
+        }
         info!("no server running, spawning server daemon");
         spawn_server_daemon()?;
         wait_for_server_socket(&socket_path, SERVER_READY_TIMEOUT)?;

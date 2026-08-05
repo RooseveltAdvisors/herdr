@@ -185,6 +185,255 @@ fn named_sessions_use_separate_servers_and_workspace_state() {
 }
 
 #[test]
+fn guarded_launch_does_not_create_a_missing_server() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let name = "missing-generation-guard";
+    let stale_generation = uuid::Uuid::new_v4().hyphenated().to_string();
+
+    for args in [
+        vec![
+            "--session",
+            name,
+            "--expected-generation",
+            stale_generation.as_str(),
+        ],
+        vec![
+            "--session",
+            name,
+            "server",
+            "--expected-generation",
+            stale_generation.as_str(),
+        ],
+    ] {
+        let output = run_named_cli(&config_home, &runtime_dir, &args);
+        assert!(!output.status.success());
+    }
+
+    assert!(!named_session_socket(&config_home, name).exists());
+    assert!(!config_home
+        .join(app_dir_name())
+        .join("sessions")
+        .join(name)
+        .exists());
+    cleanup_test_base(&base);
+}
+
+#[test]
+fn generation_guards_same_named_replacement_mutations_and_deletion() {
+    fn error_code(output: &std::process::Output) -> String {
+        let error: serde_json::Value =
+            serde_json::from_slice(&output.stderr).unwrap_or_else(|err| {
+                panic!(
+                    "expected JSON error, got {}: {err}",
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            });
+        error["error"]["code"].as_str().unwrap().to_string()
+    }
+
+    fn generation(config_home: &Path, runtime_dir: &Path, name: &str) -> String {
+        let status = run_named_cli_json(
+            config_home,
+            runtime_dir,
+            &["--session", name, "status", "server", "--json"],
+        );
+        status["generation"].as_str().unwrap().to_string()
+    }
+
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let name = "generation-guard";
+    let socket = named_session_socket(&config_home, name);
+
+    let first = spawn_named_server(&config_home, &runtime_dir, name);
+    wait_for_socket(&socket, Duration::from_secs(5));
+    let first_generation = generation(&config_home, &runtime_dir, name);
+    assert!(uuid::Uuid::parse_str(&first_generation).is_ok());
+    assert_eq!(
+        generation(&config_home, &runtime_dir, name),
+        first_generation,
+        "generation changed within one server lifetime"
+    );
+
+    run_named_cli_json(
+        &config_home,
+        &runtime_dir,
+        &[
+            "--session",
+            name,
+            "workspace",
+            "create",
+            "--label",
+            "unguarded-compatible",
+            "--no-focus",
+        ],
+    );
+    let before = run_named_cli_json(
+        &config_home,
+        &runtime_dir,
+        &["--session", name, "workspace", "list"],
+    );
+    let stale_generation = uuid::Uuid::new_v4().hyphenated().to_string();
+
+    let stale_create = run_named_cli(
+        &config_home,
+        &runtime_dir,
+        &[
+            "--session",
+            name,
+            "workspace",
+            "create",
+            "--label",
+            "must-not-exist",
+            "--no-focus",
+            "--expected-generation",
+            &stale_generation,
+        ],
+    );
+    assert_eq!(stale_create.status.code(), Some(1));
+    assert_eq!(error_code(&stale_create), "generation_mismatch");
+    let after = run_named_cli_json(
+        &config_home,
+        &runtime_dir,
+        &["--session", name, "workspace", "list"],
+    );
+    assert_eq!(
+        after["result"]["workspaces"],
+        before["result"]["workspaces"]
+    );
+
+    let current_create = run_named_cli_json(
+        &config_home,
+        &runtime_dir,
+        &[
+            "--session",
+            name,
+            "workspace",
+            "create",
+            "--label",
+            "guarded-current",
+            "--no-focus",
+            "--expected-generation",
+            &first_generation,
+        ],
+    );
+    assert_eq!(
+        current_create["result"]["workspace"]["label"],
+        "guarded-current"
+    );
+
+    let stale_stop = run_named_cli(
+        &config_home,
+        &runtime_dir,
+        &[
+            "session",
+            "stop",
+            name,
+            "--json",
+            "--expected-generation",
+            &stale_generation,
+        ],
+    );
+    assert_eq!(stale_stop.status.code(), Some(1));
+    assert_eq!(error_code(&stale_stop), "generation_mismatch");
+    assert_eq!(
+        generation(&config_home, &runtime_dir, name),
+        first_generation
+    );
+
+    run_named_cli_json(
+        &config_home,
+        &runtime_dir,
+        &[
+            "session",
+            "stop",
+            name,
+            "--json",
+            "--expected-generation",
+            &first_generation,
+        ],
+    );
+    drop(first);
+
+    let replacement = spawn_named_server(&config_home, &runtime_dir, name);
+    wait_for_socket(&socket, Duration::from_secs(5));
+    let replacement_generation = generation(&config_home, &runtime_dir, name);
+    assert_ne!(replacement_generation, first_generation);
+
+    let stale_replacement_stop = run_named_cli(
+        &config_home,
+        &runtime_dir,
+        &[
+            "session",
+            "stop",
+            name,
+            "--json",
+            "--expected-generation",
+            &first_generation,
+        ],
+    );
+    assert_eq!(stale_replacement_stop.status.code(), Some(1));
+    assert_eq!(error_code(&stale_replacement_stop), "generation_mismatch");
+    assert_eq!(
+        generation(&config_home, &runtime_dir, name),
+        replacement_generation
+    );
+
+    run_named_cli_json(
+        &config_home,
+        &runtime_dir,
+        &[
+            "session",
+            "stop",
+            name,
+            "--json",
+            "--expected-generation",
+            &replacement_generation,
+        ],
+    );
+    drop(replacement);
+
+    let stale_delete = run_named_cli(
+        &config_home,
+        &runtime_dir,
+        &[
+            "session",
+            "delete",
+            name,
+            "--json",
+            "--expected-generation",
+            &first_generation,
+        ],
+    );
+    assert_eq!(stale_delete.status.code(), Some(1));
+    assert_eq!(error_code(&stale_delete), "generation_mismatch");
+    assert!(config_home
+        .join(app_dir_name())
+        .join("sessions")
+        .join(name)
+        .exists());
+
+    let deleted = run_named_cli_json(
+        &config_home,
+        &runtime_dir,
+        &[
+            "session",
+            "delete",
+            name,
+            "--json",
+            "--expected-generation",
+            &replacement_generation,
+        ],
+    );
+    assert_eq!(deleted["deleted"], true);
+
+    cleanup_test_base(&base);
+}
+
+#[test]
 fn dead_server_cli_reports_one_session_aware_json_line() {
     fn assert_server_not_running(
         output: std::process::Output,
@@ -480,6 +729,9 @@ fn status_commands_report_client_and_server_versions() {
     assert_eq!(server_json["status"], "running");
     assert_eq!(server_json["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(server_json["protocol"], 19);
+    assert!(server_json["generation"]
+        .as_str()
+        .is_some_and(|value| uuid::Uuid::parse_str(value).is_ok()));
     assert_eq!(server_json["compatible"], true);
 
     let client_json = run_cli_json(&socket_path, &["status", "client", "--json"]);

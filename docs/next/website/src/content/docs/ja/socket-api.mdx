@@ -42,6 +42,16 @@ herdr api schema --output herdr-api.schema.json
 - 組み込みインテグレーションのインストールとアンインストール
 - サーバーの停止と設定のリロード
 
+## サーバー世代の事前条件
+
+各実行中サーバーは、そのライフタイム中は変わらず、再起動や置換で変わる不透明な `generation` を持ちます。`ping` の `result.generation` または `herdr status server --json` で取得できます。
+
+リクエストをそのサーバーインスタンスに限定するには、`server.with_generation` でメソッドをラップします。CLI のグローバルオプション `--expected-generation <generation>` は、ソケット API コマンドを自動的にラップします。
+
+サーバーは、ラップされたリクエストが権威あるミューテーションキューに入る前に generation を比較します。古い値は `generation_mismatch`、省略は `generation_required`、不正な値は `invalid_generation`、ラッパーのネストは `invalid_request` になります。これらのエラーでは内部リクエストはディスパッチされません。ラップしないリクエストは従来どおり動作します。
+
+この CLI オプションはアタッチ時のハンドシェイクにも同じ事前条件を渡すため、`server.with_generation` を知らない古いサーバーでもガードを黙って無視せず失敗します。ガード付きアタッチには、対象の永続サーバーがすでに起動している必要があり、ない場合に同名の置換サーバーを自動作成しません。`--remote`、モノリシックな `--no-session`、明示的な `herdr server` の起動、`herdr update`、`remote-client-bridge` では、効果が発生する前にオプションが拒否されます。
+
 ## CLI の例
 
 ワークスペースを作成する:
@@ -92,7 +102,7 @@ herdr pane read w1:p2 --source recent --lines 50
 
 | 領域 | メソッド |
 | --- | --- |
-| サーバー | `ping`、`server.stop`、`server.reload_config`、`server.agent_manifests`、`server.reload_agent_manifests` |
+| サーバー | `ping`、`server.with_generation`、`server.stop`、`server.reload_config`、`server.agent_manifests`、`server.reload_agent_manifests` |
 | 通知 | `notification.show` |
 | クライアント | `client.window_title.set`、`client.window_title.clear` |
 | セッション | `session.snapshot` |

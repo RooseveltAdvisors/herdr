@@ -2294,6 +2294,1498 @@
           ],
           "type": "object"
         },
+        "Method": {
+          "oneOf": [
+            {
+              "properties": {
+                "method": {
+                  "const": "ping",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PingParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "server.with_generation",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/ServerGenerationGuardParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "server.stop",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EmptyParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "server.live_handoff",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/ServerLiveHandoffParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "server.reload_config",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EmptyParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "server.agent_manifests",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EmptyParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "server.reload_agent_manifests",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EmptyParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "notification.show",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/NotificationShowParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "client.window_title.set",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/ClientWindowTitleSetParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "client.window_title.clear",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EmptyParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "session.snapshot",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EmptyParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "workspace.create",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorkspaceCreateParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "workspace.list",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EmptyParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "workspace.get",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorkspaceTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "workspace.focus",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorkspaceTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "workspace.rename",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorkspaceRenameParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "workspace.move",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorkspaceMoveParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "workspace.move_block",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorkspaceMoveBlockParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "workspace.report_metadata",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorkspaceReportMetadataParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "workspace.close",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorkspaceTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "worktree.list",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorktreeListParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "worktree.create",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorktreeCreateParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "worktree.open",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorktreeOpenParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "worktree.remove",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/WorktreeRemoveParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "tab.create",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/TabCreateParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "tab.list",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/TabListParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "tab.get",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/TabTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "tab.focus",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/TabTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "tab.rename",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/TabRenameParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "tab.move",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/TabMoveParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "tab.close",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/TabTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.list",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EmptyParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.get",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.read",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentReadParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.explain",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.send_keys",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentSendKeysParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.rename",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentRenameParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.view.set",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentViewSetParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.view.clear",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentViewClearParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.focus",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.start",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentStartParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.prompt",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentPromptParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "agent.wait",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/AgentWaitParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.split",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneSplitParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.swap",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneSwapParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.move",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneMoveParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.zoom",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneZoomParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.layout",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneLayoutParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.process_info",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneProcessInfoParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "layout.export",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/LayoutExportParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "layout.apply",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/LayoutApplyParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "layout.set_split_ratio",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/LayoutSetSplitRatioParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.neighbor",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneNeighborParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.edges",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneEdgesParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.focus_direction",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneFocusDirectionParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.resize",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneResizeParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.list",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneListParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.current",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneCurrentParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.get",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.focus",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.rename",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneRenameParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.send_text",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneSendTextParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.send_keys",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneSendKeysParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.send_input",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneSendInputParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.read",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneReadParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.copy_mode_jump",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneCopyModeJumpParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.graphics.set",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneGraphicsSetParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.graphics.clear",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneGraphicsClearParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.graphics.info",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.report_agent",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneReportAgentParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.report_agent_session",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneReportAgentSessionParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.report_metadata",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneReportMetadataParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.clear_agent_authority",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneClearAgentAuthorityParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.release_agent",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneReleaseAgentParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.close",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneTarget"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "popup.close",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EmptyParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "events.subscribe",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EventsSubscribeParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "events.wait",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/EventsWaitParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "pane.wait_for_output",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PaneWaitForOutputParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "integration.install",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/IntegrationInstallParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "integration.uninstall",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/IntegrationUninstallParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.link",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginLinkParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.list",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginListParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.unlink",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginUnlinkParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.enable",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginSetEnabledParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.disable",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginSetEnabledParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.action.list",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginActionListParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.action.invoke",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginActionInvokeParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.scratch.toggle",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginScratchToggleParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.log.list",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginLogListParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.pane.open",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginPaneOpenParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.pane.focus",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginPaneFocusParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "plugin.pane.close",
+                  "type": "string"
+                },
+                "params": {
+                  "$ref": "#/schemas/request/$defs/PluginPaneCloseParams"
+                }
+              },
+              "required": [
+                "method",
+                "params"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "NotificationShowParams": {
           "properties": {
             "body": {
@@ -3682,6 +5174,23 @@
           ],
           "type": "string"
         },
+        "ServerGenerationGuardParams": {
+          "properties": {
+            "expected_generation": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request": {
+              "$ref": "#/schemas/request/$defs/Method"
+            }
+          },
+          "required": [
+            "request"
+          ],
+          "type": "object"
+        },
         "ServerLiveHandoffParams": {
           "properties": {
             "expected_protocol": {
@@ -4470,6 +5979,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/PingParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "server.with_generation",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/ServerGenerationGuardParams"
             }
           },
           "required": [
@@ -8692,6 +10217,12 @@
                     }
                   ],
                   "default": null
+                },
+                "generation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "protocol": {
                   "format": "uint32",

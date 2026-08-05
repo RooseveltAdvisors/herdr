@@ -343,6 +343,8 @@ pub enum ClientMessage {
     Hello {
         /// Protocol version the client speaks.
         version: u32,
+        /// Optional server-generation precondition checked before client admission.
+        expected_generation: Option<String>,
         /// Terminal width in columns.
         cols: u16,
         /// Terminal height in rows.
@@ -993,6 +995,7 @@ mod tests {
     fn client_hello_roundtrip() {
         let msg = ClientMessage::Hello {
             version: PROTOCOL_VERSION,
+            expected_generation: None,
             cols: 80,
             rows: 24,
             cell_width_px: 8,
@@ -1030,6 +1033,7 @@ mod tests {
         assert_eq!(
             tag(&ClientMessage::Hello {
                 version: PROTOCOL_VERSION,
+                expected_generation: None,
                 cols: 80,
                 rows: 24,
                 cell_width_px: 8,
@@ -1561,6 +1565,7 @@ mod tests {
     fn framing_small_message_roundtrip() {
         let msg = ClientMessage::Hello {
             version: PROTOCOL_VERSION,
+            expected_generation: None,
             cols: 80,
             rows: 24,
             cell_width_px: 8,
@@ -1635,6 +1640,7 @@ mod tests {
             let msg = match i % 5 {
                 0 => ClientMessage::Hello {
                     version: PROTOCOL_VERSION,
+                    expected_generation: None,
                     cols: (80 + (i % 40) as u16),
                     rows: (24 + (i % 20) as u16),
                     cell_width_px: 8,
@@ -2071,6 +2077,7 @@ mod tests {
         // A normally-framed message should decode without error.
         let msg = ClientMessage::Hello {
             version: PROTOCOL_VERSION,
+            expected_generation: None,
             cols: 80,
             rows: 24,
             cell_width_px: 8,
@@ -2107,6 +2114,7 @@ mod tests {
         let messages = vec![
             ClientMessage::Hello {
                 version: PROTOCOL_VERSION,
+                expected_generation: None,
                 cols: 200,
                 rows: 60,
                 cell_width_px: 8,

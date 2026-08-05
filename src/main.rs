@@ -541,6 +541,27 @@ fn main() -> io::Result<()> {
         Err(err) => return Err(err),
     }
 
+    if session::expected_generation().is_some() {
+        if remote_launch.is_some() {
+            eprintln!("error: --expected-generation is not supported with --remote");
+            std::process::exit(2);
+        }
+        if args.get(1).map(String::as_str) == Some("update") {
+            eprintln!("error: --expected-generation is not supported with `herdr update`");
+            std::process::exit(2);
+        }
+        if args.get(1).map(String::as_str) == Some("remote-client-bridge") {
+            eprintln!("error: --expected-generation is not supported with `remote-client-bridge`");
+            std::process::exit(2);
+        }
+        if args.get(1).map(String::as_str) == Some("server")
+            || args.iter().any(|arg| arg == "--no-session")
+        {
+            eprintln!("error: --expected-generation requires an already running persistent server");
+            std::process::exit(2);
+        }
+    }
+
     // Subcommands and flags (no TUI, no logging needed)
     if args.get(1).map(|s| s.as_str()) == Some("remote-client-bridge") {
         return remote::run_remote_client_bridge();
@@ -680,6 +701,8 @@ fn main() -> io::Result<()> {
         println!("Options:");
         println!("  --no-session        Run monolithically (no server/client, escape hatch)");
         println!("  --session <name>    Use or create a named persistent session");
+        println!("  --expected-generation <generation>");
+        println!("                      Require the exact running server generation");
         println!("  --remote <target>   Attach through SSH to a remote Herdr server");
         println!("  --remote-keybindings <local|server>");
         println!("                      Keybindings for --remote app attach (default: local)");

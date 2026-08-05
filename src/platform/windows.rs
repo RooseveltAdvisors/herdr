@@ -163,6 +163,16 @@ struct WindowsProcessEntry {
 
 pub fn raise_server_nofile_limit() {}
 
+pub(crate) fn replace_file_platform(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> std::io::Result<()> {
+    if target.exists() {
+        std::fs::remove_file(target)?;
+    }
+    std::fs::rename(source, target)
+}
+
 pub(crate) fn apply_pane_runtime_marker_platform(command: &mut portable_pty::CommandBuilder) {
     if command_uses_git_bash(command) {
         command.env(PANE_RUNTIME_MARKER_ENV_VAR, next_pane_runtime_marker());

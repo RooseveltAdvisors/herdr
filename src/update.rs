@@ -2686,6 +2686,7 @@ mod tests {
         let server = crate::api::RuntimeStatus {
             version: Some("0.5.5".to_string()),
             protocol: Some(2),
+            generation: None,
             capabilities: None,
         };
         let compatible_release = ReleaseInfo {
@@ -2740,6 +2741,7 @@ mod tests {
             server: crate::api::RuntimeStatus {
                 version: Some("0.6.2".to_string()),
                 protocol: Some(76),
+                generation: None,
                 capabilities: Some(crate::api::schema::ServerCapabilities {
                     live_handoff: true,
                     detached_server_daemon: true,
@@ -2928,6 +2930,7 @@ mod tests {
         let server = crate::api::RuntimeStatus {
             version: Some("0.5.5".to_string()),
             protocol: Some(2),
+            generation: None,
             capabilities: None,
         };
         let release = ReleaseInfo {

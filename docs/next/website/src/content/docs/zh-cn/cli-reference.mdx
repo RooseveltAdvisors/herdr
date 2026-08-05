@@ -34,6 +34,25 @@ herdr status server
 herdr status client
 ```
 
+`herdr status server --json` 包含运行中服务器的不透明 `generation`。如果自动化不应操作同名的替换服务器，
+请把该值传给全局 `--expected-generation <generation>` 选项。该选项会在服务器边界保护 socket API 命令和客户端附加。
+`session stop` 和 `session delete` 也接受它。`session stop` 会在停止前于服务器边界检查 generation。
+`session delete` 要求目标会话已经停止；带保护的删除会在与同名服务器启动串行化的情况下，检查服务器记录的 generation 标记。
+该选项可以放在子命令之前或之后，但只能指定一次；格式错误或重复的值会在连接前由本地拒绝。
+如果发现结果没有非空 generation（例如服务器版本较旧），应将其视为发现失败，不要继续执行受保护的所有权操作。
+
+带保护的附加要求目标持久服务器已经运行。如果目标不存在，Herdr 返回 `generation_mismatch`，不会自动创建同名替代服务器。
+`--expected-generation` 与 `--remote`、`--no-session`、显式的 `herdr server`、`herdr update` 或 `remote-client-bridge` 一起使用时，会在产生任何效果前被拒绝。
+停止和清理时应继续使用已发现的 generation；不要重新发现或静默采用替代服务器的值。
+
+```bash
+generation=$(herdr --session work status server --json | jq -er '.generation | strings | select(length > 0)')
+herdr session attach work --expected-generation "$generation"
+herdr --session work workspace create --label guarded --expected-generation "$generation"
+herdr session stop work --expected-generation "$generation"
+herdr session delete work --expected-generation "$generation"
+```
+
 API schema 命令:
 
 ```bash

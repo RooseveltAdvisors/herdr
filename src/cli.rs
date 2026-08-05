@@ -474,8 +474,8 @@ fn session_stop(args: &[String]) -> std::io::Result<i32> {
             }
             Ok(0)
         }
-        Err(message) => {
-            print_session_error("session_stop_failed", &message);
+        Err(error) => {
+            print_session_error(error.code(), error.message());
             Ok(1)
         }
     }
@@ -500,8 +500,8 @@ fn session_delete(args: &[String]) -> std::io::Result<i32> {
             }
             Ok(0)
         }
-        Err(message) => {
-            print_session_error("session_delete_failed", &message);
+        Err(error) => {
+            print_session_error(error.code(), error.message());
             Ok(1)
         }
     }
@@ -744,15 +744,21 @@ pub(super) fn send_ok_request(method: Method) -> std::io::Result<i32> {
 pub(super) fn send_request(request: &Request) -> std::io::Result<serde_json::Value> {
     let client = ApiClient::local();
     ensure_server_protocol_compatible(&client, &request.id)?;
+    let request = request
+        .clone()
+        .with_expected_generation(crate::session::expected_generation());
     client
-        .request_value(request)
+        .request_value(&request)
         .map_err(|err| map_server_not_running_or_io(err, &request.id, &client))
 }
 
 pub(super) fn send_request_unchecked(request: &Request) -> std::io::Result<serde_json::Value> {
     let client = ApiClient::local();
+    let request = request
+        .clone()
+        .with_expected_generation(crate::session::expected_generation());
     client
-        .request_value(request)
+        .request_value(&request)
         .map_err(|err| map_server_not_running_or_io(err, &request.id, &client))
 }
 

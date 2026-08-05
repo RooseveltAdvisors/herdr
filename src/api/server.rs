@@ -36,6 +36,8 @@ pub struct ServerHandle {
     _thread: std::thread::JoinHandle<()>,
     path: PathBuf,
     identity: SocketFileIdentity,
+    generation: crate::server::generation::ServerGeneration,
+    _generation_claim: Option<crate::session::ServerGenerationClaim>,
     running: Arc<AtomicBool>,
 }
 
@@ -55,19 +57,41 @@ impl ServerHandle {
     pub(crate) fn remove_socket_file_if_owned(&self) -> std::io::Result<()> {
         remove_socket_file_if_owned(&self.path, &self.identity)
     }
+
+    pub(crate) fn generation(&self) -> &crate::server::generation::ServerGeneration {
+        &self.generation
+    }
 }
 
 pub fn start_server(
     api_tx: ApiRequestSender,
     event_hub: EventHub,
 ) -> std::io::Result<ServerHandle> {
-    start_server_with_capabilities(
+    start_server_with_capabilities_and_generation(
         api_tx,
         event_hub,
         Some(ServerCapabilities {
             live_handoff: crate::platform::capabilities().live_handoff,
             detached_server_daemon: crate::platform::current_process_is_detached_server_daemon(),
         }),
+        crate::server::generation::ServerGeneration::new(),
+    )
+}
+
+#[cfg(unix)]
+pub(crate) fn start_server_with_generation(
+    api_tx: ApiRequestSender,
+    event_hub: EventHub,
+    generation: crate::server::generation::ServerGeneration,
+) -> std::io::Result<ServerHandle> {
+    start_server_with_capabilities_and_generation(
+        api_tx,
+        event_hub,
+        Some(ServerCapabilities {
+            live_handoff: crate::platform::capabilities().live_handoff,
+            detached_server_daemon: crate::platform::current_process_is_detached_server_daemon(),
+        }),
+        generation,
     )
 }
 
@@ -76,16 +100,40 @@ pub fn start_server_with_capabilities(
     event_hub: EventHub,
     capabilities: Option<ServerCapabilities>,
 ) -> std::io::Result<ServerHandle> {
+    start_server_with_capabilities_and_generation(
+        api_tx,
+        event_hub,
+        capabilities,
+        crate::server::generation::ServerGeneration::new(),
+    )
+}
+
+fn start_server_with_capabilities_and_generation(
+    api_tx: ApiRequestSender,
+    event_hub: EventHub,
+    capabilities: Option<ServerCapabilities>,
+    generation: crate::server::generation::ServerGeneration,
+) -> std::io::Result<ServerHandle> {
     let path = socket_path();
+    let generation_claim = crate::session::acquire_server_generation_claim()?;
     prepare_socket_path(&path)?;
 
     let listener = bind_local_listener(&path)?;
     restrict_socket_permissions(&path)?;
     let identity = socket_file_identity(&path)?;
+    if let Some(claim) = &generation_claim {
+        if let Err(err) = claim.record(&generation) {
+            if let Err(cleanup_err) = remove_socket_file_if_owned(&path, &identity) {
+                warn!(err = %cleanup_err, path = %path.display(), "failed to remove api socket after generation marker failure");
+            }
+            return Err(err);
+        }
+    }
     info!(path = %path.display(), "api server listening");
 
     let running = Arc::new(AtomicBool::new(true));
     let listener_running = Arc::clone(&running);
+    let listener_generation = generation.clone();
     let thread = std::thread::spawn(move || {
         for stream in listener.incoming() {
             match stream {
@@ -93,14 +141,16 @@ pub fn start_server_with_capabilities(
                     let api_tx = api_tx.clone();
                     let event_hub = event_hub.clone();
                     let capabilities = capabilities.clone();
+                    let generation = listener_generation.clone();
                     let connection_running = Arc::clone(&listener_running);
                     std::thread::spawn(move || {
-                        if let Err(err) = handle_connection(
+                        if let Err(err) = handle_connection_with_generation(
                             stream,
                             &api_tx,
                             &event_hub,
                             &connection_running,
                             capabilities,
+                            &generation,
                         ) {
                             warn!(err = %err, "api connection failed");
                         }
@@ -119,6 +169,8 @@ pub fn start_server_with_capabilities(
         _thread: thread,
         path,
         identity,
+        generation,
+        _generation_claim: generation_claim,
         running,
     })
 }
@@ -136,12 +188,13 @@ fn restrict_socket_permissions(path: &Path) -> std::io::Result<()> {
     crate::ipc::restrict_socket_permissions(path, SOCKET_PERMISSION_MODE)
 }
 
-fn handle_connection(
+fn handle_connection_with_generation(
     mut stream: LocalStream,
     api_tx: &ApiRequestSender,
     event_hub: &EventHub,
     running: &Arc<AtomicBool>,
     capabilities: Option<ServerCapabilities>,
+    generation: &crate::server::generation::ServerGeneration,
 ) -> std::io::Result<()> {
     if let Err(err) = stream.set_send_timeout(Some(STREAM_WRITE_TIMEOUT)) {
         debug!(err = %err, "api connection write timeout unavailable");
@@ -169,6 +222,14 @@ fn handle_connection(
                     },
                 },
             )?;
+            return Ok(());
+        }
+    };
+
+    let request = match resolve_generation_guard(request, generation) {
+        Ok(request) => request,
+        Err(response) => {
+            write_json_line_allow_disconnect(&mut stream, &response)?;
             return Ok(());
         }
     };
@@ -257,13 +318,14 @@ fn handle_connection(
         }
         method_body => {
             let (response_write_tx, response_write_rx) = std::sync::mpsc::channel();
-            let response = handle_request(
+            let response = handle_request_with_generation(
                 Request {
                     id: request_id.clone(),
                     method: method_body,
                 },
                 api_tx,
                 capabilities,
+                generation,
                 Some(response_write_rx),
             );
             let result = write_text_line_allow_disconnect(&mut stream, &response);
@@ -313,10 +375,11 @@ fn finish_wait_response(
     result
 }
 
-fn handle_request(
+fn handle_request_with_generation(
     request: Request,
     api_tx: &ApiRequestSender,
     capabilities: Option<ServerCapabilities>,
+    generation: &crate::server::generation::ServerGeneration,
     response_write_complete: Option<std::sync::mpsc::Receiver<()>>,
 ) -> String {
     match request.method {
@@ -325,6 +388,7 @@ fn handle_request(
             result: ResponseResult::Pong {
                 version: crate::build_info::version(),
                 protocol: crate::protocol::PROTOCOL_VERSION,
+                generation: Some(generation.as_str().to_string()),
                 capabilities,
             },
         })
@@ -341,9 +405,77 @@ fn handle_request(
     }
 }
 
+#[cfg(test)]
+fn handle_connection(
+    stream: LocalStream,
+    api_tx: &ApiRequestSender,
+    event_hub: &EventHub,
+    running: &Arc<AtomicBool>,
+    capabilities: Option<ServerCapabilities>,
+) -> std::io::Result<()> {
+    let generation = crate::server::generation::ServerGeneration::new();
+    handle_connection_with_generation(
+        stream,
+        api_tx,
+        event_hub,
+        running,
+        capabilities,
+        &generation,
+    )
+}
+
+#[cfg(test)]
+fn handle_request(
+    request: Request,
+    api_tx: &ApiRequestSender,
+    capabilities: Option<ServerCapabilities>,
+    response_write_complete: Option<std::sync::mpsc::Receiver<()>>,
+) -> String {
+    let generation = crate::server::generation::ServerGeneration::new();
+    handle_request_with_generation(
+        request,
+        api_tx,
+        capabilities,
+        &generation,
+        response_write_complete,
+    )
+}
+
+fn resolve_generation_guard(
+    request: Request,
+    generation: &crate::server::generation::ServerGeneration,
+) -> Result<Request, ErrorResponse> {
+    let Method::ServerWithGeneration(params) = request.method else {
+        return Ok(request);
+    };
+    if matches!(*params.request, Method::ServerWithGeneration(_)) {
+        return Err(ErrorResponse {
+            id: request.id,
+            error: ErrorBody {
+                code: "invalid_request".into(),
+                message: "generation guards cannot be nested".into(),
+            },
+        });
+    }
+    if let Err(error) = crate::server::generation::validate_required_generation(
+        params.expected_generation.as_deref(),
+        generation,
+    ) {
+        return Err(ErrorResponse {
+            id: request.id,
+            error,
+        });
+    }
+    Ok(Request {
+        id: request.id,
+        method: *params.request,
+    })
+}
+
 fn api_method_name(method: &Method) -> &'static str {
     match method {
         Method::Ping(_) => "ping",
+        Method::ServerWithGeneration(_) => "server.with_generation",
         Method::ServerStop(_) => "server.stop",
         Method::ServerLiveHandoff(_) => "server.live_handoff",
         Method::ServerReloadConfig(_) => "server.reload_config",
@@ -1000,7 +1132,8 @@ mod tests {
     #[test]
     fn ping_request_returns_pong() {
         let (tx, _rx) = mpsc::unbounded_channel();
-        let response = handle_request(
+        let generation = crate::server::generation::ServerGeneration::new();
+        let response = handle_request_with_generation(
             Request {
                 id: "req_1".into(),
                 method: Method::Ping(crate::api::schema::PingParams::default()),
@@ -1010,12 +1143,167 @@ mod tests {
                 live_handoff: true,
                 detached_server_daemon: true,
             }),
+            &generation,
             None,
         );
 
         let parsed: SuccessResponse = serde_json::from_str(&response).unwrap();
         assert_eq!(parsed.id, "req_1");
-        assert!(matches!(parsed.result, ResponseResult::Pong { .. }));
+        assert!(matches!(
+            parsed.result,
+            ResponseResult::Pong {
+                generation: Some(value),
+                ..
+            } if value == generation.as_str()
+        ));
+    }
+
+    #[test]
+    fn generation_guard_is_atomic_at_dispatch_boundary() {
+        fn guarded_request(expected_generation: String) -> Request {
+            Request {
+                id: "guarded_mutation".into(),
+                method: Method::WorkspaceCreate(crate::api::schema::WorkspaceCreateParams {
+                    cwd: None,
+                    focus: false,
+                    label: Some("guarded".into()),
+                    env: Default::default(),
+                }),
+            }
+            .with_expected_generation(Some(expected_generation))
+        }
+
+        let current = crate::server::generation::ServerGeneration::new();
+        let stale = crate::server::generation::ServerGeneration::new();
+        let (api_tx, mut api_rx) = mpsc::unbounded_channel();
+        let event_hub = EventHub::default();
+        let running = Arc::new(AtomicBool::new(true));
+
+        let (mut stale_client, stale_server, _path) = local_stream_pair("stale-generation");
+        writeln!(
+            stale_client,
+            "{}",
+            serde_json::to_string(&guarded_request(stale.as_str().to_string())).unwrap()
+        )
+        .unwrap();
+        stale_client.flush().unwrap();
+        handle_connection_with_generation(
+            stale_server,
+            &api_tx,
+            &event_hub,
+            &running,
+            None,
+            &current,
+        )
+        .unwrap();
+
+        let stale_response: serde_json::Value =
+            serde_json::from_str(&read_line(&mut stale_client)).unwrap();
+        assert_eq!(stale_response["error"]["code"], "generation_mismatch");
+        assert!(
+            api_rx.try_recv().is_err(),
+            "stale request reached mutation dispatch"
+        );
+
+        let (mut current_client, current_server, _path) = local_stream_pair("current-generation");
+        writeln!(
+            current_client,
+            "{}",
+            serde_json::to_string(&guarded_request(current.as_str().to_string())).unwrap()
+        )
+        .unwrap();
+        current_client.flush().unwrap();
+        let thread_generation = current.clone();
+        let thread_running = running.clone();
+        let thread_event_hub = event_hub.clone();
+        let thread_api_tx = api_tx.clone();
+        let server_thread = std::thread::spawn(move || {
+            handle_connection_with_generation(
+                current_server,
+                &thread_api_tx,
+                &thread_event_hub,
+                &thread_running,
+                None,
+                &thread_generation,
+            )
+        });
+
+        let dispatched = api_rx.blocking_recv().unwrap();
+        assert!(matches!(
+            dispatched.request.method,
+            Method::WorkspaceCreate(_)
+        ));
+        dispatched
+            .respond_to
+            .send(
+                serde_json::to_string(&SuccessResponse {
+                    id: dispatched.request.id,
+                    result: ResponseResult::Ok {},
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        let current_response: serde_json::Value =
+            serde_json::from_str(&read_line(&mut current_client)).unwrap();
+        assert_eq!(current_response["result"]["type"], "ok");
+        server_thread.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn generation_guard_classifies_missing_malformed_and_nested_inputs() {
+        let current = crate::server::generation::ServerGeneration::new();
+        let inner = Method::WorkspaceList(crate::api::schema::EmptyParams::default());
+
+        for (expected, code) in [
+            (None, "generation_required"),
+            (Some("not-a-generation".to_string()), "invalid_generation"),
+        ] {
+            let error = resolve_generation_guard(
+                Request {
+                    id: "guard".into(),
+                    method: Method::ServerWithGeneration(
+                        crate::api::schema::ServerGenerationGuardParams {
+                            expected_generation: expected,
+                            request: Box::new(inner.clone()),
+                        },
+                    ),
+                },
+                &current,
+            )
+            .unwrap_err();
+            assert_eq!(error.error.code, code);
+        }
+
+        for expected_generation in [
+            None,
+            Some("not-a-generation".to_string()),
+            Some(
+                crate::server::generation::ServerGeneration::new()
+                    .as_str()
+                    .to_string(),
+            ),
+            Some(current.as_str().to_string()),
+        ] {
+            let nested =
+                Method::ServerWithGeneration(crate::api::schema::ServerGenerationGuardParams {
+                    expected_generation: Some(current.as_str().to_string()),
+                    request: Box::new(inner.clone()),
+                });
+            let error = resolve_generation_guard(
+                Request {
+                    id: "nested".into(),
+                    method: Method::ServerWithGeneration(
+                        crate::api::schema::ServerGenerationGuardParams {
+                            expected_generation,
+                            request: Box::new(nested),
+                        },
+                    ),
+                },
+                &current,
+            )
+            .unwrap_err();
+            assert_eq!(error.error.code, "invalid_request");
+        }
     }
 
     #[test]

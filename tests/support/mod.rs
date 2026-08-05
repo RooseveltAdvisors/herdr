@@ -234,6 +234,7 @@ pub fn client_handshake(
         0,
         &[
             &encode_varint_u32(version),
+            &encode_varint_u32(0), // expected_generation: None
             &encode_varint_u16(cols),
             &encode_varint_u16(rows),
             &encode_varint_u32(8),  // cell_width_px

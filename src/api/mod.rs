@@ -8,6 +8,8 @@ mod wait;
 
 pub use event_hub::EventHub;
 pub(crate) use server::cancel_inactive_pane_graphics_streams;
+#[cfg(unix)]
+pub(crate) use server::start_server_with_generation;
 pub use server::{start_server, start_server_with_capabilities, ServerHandle};
 pub use status::{read_runtime_status_at, RuntimeStatus};
 

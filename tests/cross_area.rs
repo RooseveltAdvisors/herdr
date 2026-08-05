@@ -422,6 +422,7 @@ fn client_handshake(stream: &mut UnixStream, version: u32, cols: u16, rows: u16)
     // ClientMessage::Hello = variant 0
     let mut payload = encode_varint_u32(0);
     payload.extend_from_slice(&encode_varint_u32(version));
+    payload.extend_from_slice(&encode_varint_u32(0)); // expected_generation: None
     payload.extend_from_slice(&encode_varint_u16(cols));
     payload.extend_from_slice(&encode_varint_u16(rows));
     payload.extend_from_slice(&encode_varint_u32(8)); // cell_width_px

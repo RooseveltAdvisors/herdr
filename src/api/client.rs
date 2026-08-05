@@ -83,10 +83,12 @@ impl ApiClient {
             ResponseResult::Pong {
                 version,
                 protocol,
+                generation,
                 capabilities,
             } => Ok(crate::api::RuntimeStatus {
                 version: Some(version),
                 protocol: Some(protocol),
+                generation,
                 capabilities,
             }),
             result => Err(ApiClientError::UnexpectedResult(format!("{result:?}"))),

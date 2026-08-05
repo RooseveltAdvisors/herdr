@@ -74,6 +74,7 @@ enum ServerRuntimeStatus {
     Running {
         version: Option<String>,
         protocol: Option<u32>,
+        generation: Option<String>,
         capabilities: Option<crate::api::schema::ServerCapabilities>,
     },
     NotRunning,
@@ -137,11 +138,18 @@ fn print_client_status(json: bool) -> std::io::Result<()> {
 fn print_server_status_body(server: &ServerRuntimeStatus, indent: &str) {
     match server {
         ServerRuntimeStatus::Running {
-            version, protocol, ..
+            version,
+            protocol,
+            generation,
+            ..
         } => {
             println!("{indent}status: running");
             println!("{indent}version: {}", option_label(version.as_deref()));
             println!("{indent}protocol: {}", protocol_label(*protocol));
+            println!(
+                "{indent}generation: {}",
+                option_label(generation.as_deref())
+            );
             println!("{indent}compatible: {}", compatibility_label(*protocol));
             println!("{indent}socket: {}", api::socket_path().display());
         }
@@ -157,6 +165,7 @@ fn read_server_runtime_status() -> std::io::Result<ServerRuntimeStatus> {
         Ok(status) => Ok(ServerRuntimeStatus::Running {
             version: status.version,
             protocol: status.protocol,
+            generation: status.generation,
             capabilities: status.capabilities,
         }),
         Err(ApiClientError::Io(err)) if super::server_not_running_error(&err) => {
@@ -224,6 +233,7 @@ struct ServerStatusJson {
     running: bool,
     version: Option<String>,
     protocol: Option<u32>,
+    generation: Option<String>,
     capabilities: Option<ServerCapabilitiesJson>,
     compatible: Option<bool>,
     socket: String,
@@ -257,12 +267,14 @@ fn server_status_json(server: &ServerRuntimeStatus) -> ServerStatusJson {
         ServerRuntimeStatus::Running {
             version,
             protocol,
+            generation,
             capabilities,
         } => ServerStatusJson {
             status: "running",
             running: true,
             version: version.clone(),
             protocol: *protocol,
+            generation: generation.clone(),
             capabilities: capabilities
                 .as_ref()
                 .map(|capabilities| ServerCapabilitiesJson {
@@ -279,6 +291,7 @@ fn server_status_json(server: &ServerRuntimeStatus) -> ServerStatusJson {
             running: false,
             version: None,
             protocol: None,
+            generation: None,
             capabilities: None,
             compatible: None,
             socket: api::socket_path().display().to_string(),

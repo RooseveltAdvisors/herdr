@@ -8,6 +8,7 @@ use crate::api::schema::{Method, Request, ResponseResult};
 pub struct RuntimeStatus {
     pub version: Option<String>,
     pub protocol: Option<u32>,
+    pub generation: Option<String>,
     pub capabilities: Option<crate::api::schema::ServerCapabilities>,
 }
 
@@ -47,10 +48,12 @@ pub fn read_runtime_status_at(
         ResponseResult::Pong {
             version,
             protocol,
+            generation,
             capabilities,
         } => Ok(Some(RuntimeStatus {
             version: Some(version),
             protocol: Some(protocol),
+            generation,
             capabilities,
         })),
         result => Err(io::Error::other(format!(

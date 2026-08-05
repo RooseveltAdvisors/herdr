@@ -34,6 +34,31 @@ herdr status server
 herdr status client
 ```
 
+`herdr status server --json` には、実行中サーバーの不透明な
+`generation` が含まれます。同じ名前の置換サーバーに対して操作しない自動化では、
+その値をグローバルな `--expected-generation <generation>` オプションに渡してください。
+このオプションは、ソケット API コマンドとクライアントのアタッチをサーバー境界で保護します。
+`session stop` と `session delete` もこのオプションを受け付けます。`session stop` は停止前にサーバー境界で
+generation を確認します。`session delete` には対象セッションが停止済みである必要があり、ガード付きの削除は
+サーバーが記録した generation マーカーを、同名サーバーの再起動と直列化された状態で確認します。
+このオプションはサブコマンドの前後に置けますが、1 回だけ指定できます。不正な値や重複指定は、接続前にローカルで拒否されます。
+古いサーバーなどで generation が存在しない、または空の場合は、取得失敗として扱い、ガード付きの所有処理を続行しないでください。
+
+ガード付きアタッチには、対象の永続サーバーがすでに起動している必要があります。対象がない場合、
+Herdr は `generation_mismatch` を返し、同名の置換サーバーを自動作成しません。
+`--expected-generation` は、`--remote`、`--no-session`、明示的な `herdr server`、
+`herdr update`、`remote-client-bridge` と組み合わせると効果が発生する前に拒否されます。
+停止やクリーンアップには取得済みの generation をそのまま使い、置換サーバーの値を再取得して
+暗黙に採用しないでください。
+
+```bash
+generation=$(herdr --session work status server --json | jq -er '.generation | strings | select(length > 0)')
+herdr session attach work --expected-generation "$generation"
+herdr --session work workspace create --label guarded --expected-generation "$generation"
+herdr session stop work --expected-generation "$generation"
+herdr session delete work --expected-generation "$generation"
+```
+
 API スキーマコマンド:
 
 ```bash

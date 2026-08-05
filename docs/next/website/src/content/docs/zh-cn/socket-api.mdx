@@ -42,6 +42,16 @@ socket API 可以:
 - 安装和卸载内置集成
 - 停止服务器并重载配置
 
+## 服务器世代前置条件
+
+每个运行中的服务器都有一个不透明的 `generation`:它在该服务器生命周期内保持不变,在重启或替换后发生变化。可通过 `ping` 的 `result.generation` 或 `herdr status server --json` 获取。
+
+要把请求限定到这个确切的服务器实例,请用 `server.with_generation` 包装方法。CLI 全局选项 `--expected-generation <generation>` 会自动为 socket API 命令创建这个包装。
+
+服务器会在被包装的请求进入权威变更队列之前比较 generation。过期值返回 `generation_mismatch`,缺失值返回 `generation_required`,格式错误值返回 `invalid_generation`,嵌套包装返回 `invalid_request`。这些错误都不会派发内部请求。没有包装的请求保持原有行为。
+
+该 CLI 选项也会把相同的前置条件带入客户端附加握手,因此旧服务器不认识 `server.with_generation` 时会失败关闭,不会静默忽略保护。带保护的附加要求目标持久服务器已经运行;目标不存在时绝不会自动创建同名替代服务器。对于远程附加、单进程 `--no-session`、显式启动 `herdr server`、`herdr update` 和 `remote-client-bridge`,该选项会在产生效果前被拒绝。
+
 ## CLI 示例
 
 创建工作区:
@@ -92,7 +102,7 @@ herdr pane read w1:p2 --source recent --lines 50
 
 | 领域 | 方法 |
 | --- | --- |
-| 服务器 | `ping`、`server.stop`、`server.reload_config`、`server.agent_manifests`、`server.reload_agent_manifests` |
+| 服务器 | `ping`、`server.with_generation`、`server.stop`、`server.reload_config`、`server.agent_manifests`、`server.reload_agent_manifests` |
 | 通知 | `notification.show` |
 | 客户端 | `client.window_title.set`、`client.window_title.clear` |
 | 会话 | `session.snapshot` |

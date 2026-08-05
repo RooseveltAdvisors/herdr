@@ -297,6 +297,8 @@ pub struct HeadlessServer {
     #[cfg_attr(windows, allow(dead_code))]
     api_server: Option<api::ServerHandle>,
     #[cfg(unix)]
+    generation: crate::server::generation::ServerGeneration,
+    #[cfg(unix)]
     client_listener: LocalListener,
     client_socket_path: PathBuf,
     client_socket_identity: SocketFileIdentity,
@@ -415,6 +417,7 @@ fn spawn_windows_client_accept_thread(
     listener: LocalListener,
     should_quit: Arc<AtomicBool>,
     server_event_tx: mpsc::Sender<ServerEvent>,
+    generation: crate::server::generation::ServerGeneration,
 ) {
     std::thread::spawn(move || {
         let mut next_client_id = 1_u64;
@@ -441,12 +444,14 @@ fn spawn_windows_client_accept_thread(
 
             let should_quit = should_quit.clone();
             let server_event_tx = server_event_tx.clone();
+            let generation = generation.clone();
             std::thread::spawn(move || {
                 if let Err(err) = crate::server::client_transport::handle_client_handshake(
                     stream,
                     client_id,
                     &server_event_tx,
                     &should_quit,
+                    &generation,
                 ) {
                     debug!(client_id, err = %err, "client handshake failed");
                 }
@@ -481,11 +486,20 @@ impl HeadlessServer {
         listener.set_nonblocking(ListenerNonblockingMode::Accept)?;
 
         let should_quit = Arc::new(AtomicBool::new(false));
+        let generation = api_server
+            .as_ref()
+            .map(|server| server.generation().clone())
+            .unwrap_or_else(crate::server::generation::ServerGeneration::new);
 
         // Channel for server events from client threads.
         let (server_event_tx, server_event_rx) = mpsc::channel(64);
         #[cfg(windows)]
-        spawn_windows_client_accept_thread(listener, should_quit.clone(), server_event_tx.clone());
+        spawn_windows_client_accept_thread(
+            listener,
+            should_quit.clone(),
+            server_event_tx.clone(),
+            generation.clone(),
+        );
 
         let server_keybindings = app_keybindings(&app);
         let (server_config_diagnostic, server_config_diagnostic_without_keybindings) =
@@ -497,6 +511,8 @@ impl HeadlessServer {
             #[cfg(unix)]
             api_tx,
             api_server,
+            #[cfg(unix)]
+            generation,
             #[cfg(unix)]
             client_listener: listener,
             client_socket_path: client_path,
@@ -1381,7 +1397,11 @@ impl HeadlessServer {
             .api_tx
             .clone()
             .ok_or_else(|| io::Error::other("cannot restore api socket without api sender"))?;
-        let api_server = api::start_server(api_tx, self.app.event_hub.clone())?;
+        let api_server = api::start_server_with_generation(
+            api_tx,
+            self.app.event_hub.clone(),
+            self.generation.clone(),
+        )?;
 
         let client_path = client_socket_path();
         prepare_socket_path(&client_path)?;
@@ -1625,6 +1645,7 @@ impl HeadlessServer {
             &mut self.next_client_id,
             &self.should_quit,
             &self.server_event_tx,
+            &self.generation,
         )
     }
 
@@ -5018,10 +5039,16 @@ mod tests {
             .set_nonblocking(ListenerNonblockingMode::Accept)
             .expect("set listener nonblocking");
         let (server_event_tx, server_event_rx) = mpsc::channel(64);
+        let generation = crate::server::generation::ServerGeneration::new();
         #[cfg(windows)]
         let should_quit = Arc::new(AtomicBool::new(false));
         #[cfg(windows)]
-        spawn_windows_client_accept_thread(listener, should_quit.clone(), server_event_tx.clone());
+        spawn_windows_client_accept_thread(
+            listener,
+            should_quit.clone(),
+            server_event_tx.clone(),
+            generation.clone(),
+        );
         let server_keybindings = app_keybindings(&app);
 
         HeadlessServer {
@@ -5029,6 +5056,8 @@ mod tests {
             #[cfg(unix)]
             api_tx: None,
             api_server: None,
+            #[cfg(unix)]
+            generation,
             #[cfg(unix)]
             client_listener: listener,
             client_socket_path: socket_path,

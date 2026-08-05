@@ -507,6 +507,7 @@ pub(crate) fn handle_client_handshake(
     client_id: u64,
     server_event_tx: &mpsc::Sender<ServerEvent>,
     should_quit: &Arc<AtomicBool>,
+    generation: &crate::server::generation::ServerGeneration,
 ) -> io::Result<()> {
     // Reset to blocking mode — the accept loop sets nonblocking but
     // the handshake thread needs blocking I/O for read_message/write_message.
@@ -547,6 +548,7 @@ pub(crate) fn handle_client_handshake(
     ) = match hello {
         ClientMessage::Hello {
             version,
+            expected_generation,
             cols,
             rows,
             cell_width_px,
@@ -568,6 +570,19 @@ pub(crate) fn handle_client_handshake(
                     let _ = protocol::write_message(&mut stream, &welcome);
                     return Ok(());
                 }
+            }
+
+            if let Err(error) = crate::server::generation::validate_optional_generation(
+                expected_generation.as_deref(),
+                generation,
+            ) {
+                let welcome = ServerMessage::Welcome {
+                    version: PROTOCOL_VERSION,
+                    encoding: RenderEncoding::SemanticFrame,
+                    error: Some(format!("{}: {}", error.code, error.message)),
+                };
+                let _ = protocol::write_message(&mut stream, &welcome);
+                return Ok(());
             }
 
             let keybindings = match parse_client_keybindings(keybindings) {
@@ -1246,14 +1261,23 @@ new_tab = "ctrl+notakey"
         let (server_event_tx, mut server_event_rx) = mpsc::channel(4);
         let should_quit = Arc::new(AtomicBool::new(false));
         let handshake_quit = should_quit.clone();
+        let generation = crate::server::generation::ServerGeneration::new();
+        let expected_generation = generation.as_str().to_string();
         let handle = std::thread::spawn(move || {
-            handle_client_handshake(server_stream, 42, &server_event_tx, &handshake_quit)
+            handle_client_handshake(
+                server_stream,
+                42,
+                &server_event_tx,
+                &handshake_quit,
+                &generation,
+            )
         });
 
         protocol::write_message(
             &mut client_stream,
             &ClientMessage::Hello {
                 version: PROTOCOL_VERSION,
+                expected_generation: Some(expected_generation),
                 cols: 100,
                 rows: 30,
                 cell_width_px: 8,
@@ -1315,20 +1339,76 @@ new_tab = "ctrl+notakey"
     }
 
     #[test]
-    fn handshake_marks_terminal_attach_launch_mode() {
+    fn handshake_rejects_stale_generation_before_client_connected() {
         let (mut client_stream, server_stream, _path) =
-            local_stream_pair("client-handshake-terminal-attach");
+            local_stream_pair("client-handshake-stale-generation");
         let (server_event_tx, mut server_event_rx) = mpsc::channel(4);
         let should_quit = Arc::new(AtomicBool::new(false));
         let handshake_quit = should_quit.clone();
+        let generation = crate::server::generation::ServerGeneration::new();
+        let stale_generation = crate::server::generation::ServerGeneration::new();
         let handle = std::thread::spawn(move || {
-            handle_client_handshake(server_stream, 42, &server_event_tx, &handshake_quit)
+            handle_client_handshake(
+                server_stream,
+                42,
+                &server_event_tx,
+                &handshake_quit,
+                &generation,
+            )
         });
 
         protocol::write_message(
             &mut client_stream,
             &ClientMessage::Hello {
                 version: PROTOCOL_VERSION,
+                expected_generation: Some(stale_generation.as_str().to_string()),
+                cols: 100,
+                rows: 30,
+                cell_width_px: 8,
+                cell_height_px: 16,
+                requested_encoding: RenderEncoding::SemanticFrame,
+                keybindings: ClientKeybindings::Server,
+                launch_mode: ClientLaunchMode::App,
+            },
+        )
+        .expect("write hello");
+
+        let welcome: ServerMessage =
+            protocol::read_message(&mut client_stream, MAX_FRAME_SIZE).expect("read welcome");
+        assert!(matches!(
+            welcome,
+            ServerMessage::Welcome {
+                error: Some(error),
+                ..
+            } if error.starts_with("generation_mismatch:")
+        ));
+        assert!(server_event_rx.try_recv().is_err());
+        handle.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn handshake_marks_terminal_attach_launch_mode() {
+        let (mut client_stream, server_stream, _path) =
+            local_stream_pair("client-handshake-terminal-attach");
+        let (server_event_tx, mut server_event_rx) = mpsc::channel(4);
+        let should_quit = Arc::new(AtomicBool::new(false));
+        let handshake_quit = should_quit.clone();
+        let generation = crate::server::generation::ServerGeneration::new();
+        let handle = std::thread::spawn(move || {
+            handle_client_handshake(
+                server_stream,
+                42,
+                &server_event_tx,
+                &handshake_quit,
+                &generation,
+            )
+        });
+
+        protocol::write_message(
+            &mut client_stream,
+            &ClientMessage::Hello {
+                version: PROTOCOL_VERSION,
+                expected_generation: None,
                 cols: 100,
                 rows: 30,
                 cell_width_px: 8,

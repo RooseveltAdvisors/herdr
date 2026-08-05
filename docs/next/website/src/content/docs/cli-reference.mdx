@@ -34,6 +34,35 @@ herdr status server
 herdr status client
 ```
 
+`herdr status server --json` includes the running server's opaque
+`generation`. Automation that must not act on a same-named replacement can
+copy that value into the global `--expected-generation <generation>` option.
+The option guards socket API commands and client attachment at the server
+boundary. `session stop` and `session delete` also accept it. `session stop`
+checks the generation at the server boundary before stopping. `session delete`
+requires the named session to be stopped; a guarded delete checks the
+server-authored generation marker while serialized against a replacement
+server start.
+The option may appear before or after a subcommand but only once; malformed or
+duplicate values are rejected locally before connecting.
+If discovery returns no non-empty generation, for example from an older server,
+treat it as a failed discovery and do not continue with guarded ownership.
+
+A guarded attach requires the target persistent server to already be running.
+If it is missing, Herdr returns `generation_mismatch` and does not auto-create a
+same-named replacement. `--expected-generation` is rejected before any effects
+for `--remote`, `--no-session`, explicit `herdr server`, `herdr update`, and
+`remote-client-bridge`. Keep the discovered generation for stop and cleanup;
+do not rediscover or silently adopt a replacement.
+
+```bash
+generation=$(herdr --session work status server --json | jq -er '.generation | strings | select(length > 0)')
+herdr session attach work --expected-generation "$generation"
+herdr --session work workspace create --label guarded --expected-generation "$generation"
+herdr session stop work --expected-generation "$generation"
+herdr session delete work --expected-generation "$generation"
+```
+
 API schema commands:
 
 ```bash

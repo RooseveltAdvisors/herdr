@@ -37,6 +37,18 @@ pub struct Request {
     pub method: Method,
 }
 
+impl Request {
+    pub fn with_expected_generation(mut self, expected_generation: Option<String>) -> Self {
+        if expected_generation.is_some() {
+            self.method = Method::ServerWithGeneration(ServerGenerationGuardParams {
+                expected_generation,
+                request: Box::new(self.method),
+            });
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "method", content = "params")]
 // Request enums are short-lived wire values; keeping variants direct preserves
@@ -45,6 +57,8 @@ pub struct Request {
 pub enum Method {
     #[serde(rename = "ping")]
     Ping(PingParams),
+    #[serde(rename = "server.with_generation")]
+    ServerWithGeneration(ServerGenerationGuardParams),
     #[serde(rename = "server.stop")]
     ServerStop(EmptyParams),
     #[serde(rename = "server.live_handoff")]

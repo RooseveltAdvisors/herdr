@@ -46,6 +46,46 @@ The socket API can:
 - install and uninstall built-in integrations
 - stop the server and reload config
 
+## Server generation preconditions
+
+Every running server creates one opaque generation identity. It stays stable
+for that server lifetime and changes when the server is restarted or replaced.
+The `ping` response exposes it as `result.generation`; the CLI equivalent is
+`herdr status server --json`.
+
+To make a request conditional on that exact server instance, wrap its method in
+`server.with_generation`:
+
+```json
+{
+  "id": "guarded_create",
+  "method": "server.with_generation",
+  "params": {
+    "expected_generation": "52734bb2-c894-4f21-a152-b88bced223bf",
+    "request": {
+      "method": "workspace.create",
+      "params": {"label": "guarded", "focus": false}
+    }
+  }
+}
+```
+
+Herdr compares the expected generation before the wrapped request enters the
+authoritative mutation queue. A stale value returns `generation_mismatch`; an
+omitted or malformed value returns `generation_required` or
+`invalid_generation`; nested wrappers return `invalid_request`. None of those
+errors dispatches the wrapped request. Requests without the wrapper retain
+their existing behavior.
+
+The CLI global option `--expected-generation <generation>` creates this wrapper
+automatically for socket API commands and carries the same precondition into
+the attached-client handshake. This makes an older server fail closed because
+it does not recognize `server.with_generation`, rather than silently ignoring
+the guard. A guarded attach requires an already-running persistent server; it
+never auto-creates a missing or same-named replacement. The option is rejected
+before effects for remote attach, monolithic `--no-session`, explicit
+`herdr server` startup, `herdr update`, and `remote-client-bridge`.
+
 ## CLI examples
 
 Create a workspace:
@@ -96,7 +136,7 @@ Raw socket method names use dot notation:
 
 | Area | Methods |
 | --- | --- |
-| Server | `ping`, `server.stop`, `server.reload_config`, `server.agent_manifests`, `server.reload_agent_manifests` |
+| Server | `ping`, `server.with_generation`, `server.stop`, `server.reload_config`, `server.agent_manifests`, `server.reload_agent_manifests` |
 | Notification | `notification.show` |
 | Client | `client.window_title.set`, `client.window_title.clear` |
 | Session | `session.snapshot` |
