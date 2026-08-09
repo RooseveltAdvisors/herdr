@@ -2425,6 +2425,7 @@ description = "say hello"
 key = "prefix+g"
 command = "lazygit"
 type = "popup"
+description = "quota"
 width = 90
 height = "80%"
 "#,
@@ -2434,6 +2435,7 @@ height = "80%"
         let commands = non_builtin_sesh_commands(&keybinds);
         assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].action, CustomCommandAction::Popup);
+        assert_eq!(commands[0].description.as_deref(), Some("quota"));
         assert_eq!(commands[0].width, Some(PopupSize::Cells(90)));
         assert_eq!(commands[0].height, Some(PopupSize::Percent(80)));
     }

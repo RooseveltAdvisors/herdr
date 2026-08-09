@@ -1420,7 +1420,7 @@ mod tests {
             label: "ctrl+alt+g".into(),
             command: "sleep 1".into(),
             action: crate::config::CustomCommandAction::Popup,
-            description: None,
+            description: Some(" quota ".into()),
             width: Some(crate::popup_size::PopupSize::Cells(60)),
             height: Some(crate::popup_size::PopupSize::Cells(12)),
         }];
@@ -1439,6 +1439,11 @@ mod tests {
         assert_eq!(app.state.workspaces[0].tabs[0].layout.pane_count(), 1);
         assert!(!app.state.workspaces[0].tabs[0].zoomed);
         assert_eq!(app.state.mode, Mode::Terminal);
+        let terminal_id = &app.state.popup_pane.as_ref().unwrap().terminal_id;
+        assert_eq!(
+            app.state.terminals[terminal_id].manual_label.as_deref(),
+            Some("quota")
+        );
         let snapshot = crate::persist::capture(
             &app.state.workspaces,
             &app.state.terminals,
@@ -1456,6 +1461,35 @@ mod tests {
         ));
 
         shutdown_test_runtimes(&mut app);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn direct_custom_popup_command_uses_fallback_for_unusable_descriptions() {
+        for description in ["\u{200b}", "\u{200b} \u{200b}"] {
+            let mut app = app_with_spawned_workspace();
+
+            app.state.keybinds.custom_commands = vec![crate::config::CustomCommandKeybind {
+                bindings: crate::config::ActionKeybinds::direct("ctrl+alt+g"),
+                label: "ctrl+alt+g".into(),
+                command: "sleep 1".into(),
+                action: crate::config::CustomCommandAction::Popup,
+                description: Some(description.into()),
+                width: None,
+                height: None,
+            }];
+
+            app.handle_terminal_key(TerminalKey::new(
+                KeyCode::Char('g'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT,
+            ))
+            .await;
+
+            let terminal_id = &app.state.popup_pane.as_ref().unwrap().terminal_id;
+            assert_eq!(app.state.terminals[terminal_id].manual_label, None);
+
+            shutdown_test_runtimes(&mut app);
+        }
     }
 
     #[cfg(unix)]

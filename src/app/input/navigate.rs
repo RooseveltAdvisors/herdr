@@ -877,7 +877,25 @@ impl App {
                 width: binding.width,
                 height: binding.height,
             },
-        )
+        )?;
+        if let Some(popup) = self.state.popup_pane.as_ref() {
+            if let Some(terminal) = self.state.terminals.get_mut(&popup.terminal_id) {
+                let description = binding
+                    .description
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|description| {
+                        description.chars().any(|ch| {
+                            let mut encoded = [0; 4];
+                            !ch.is_whitespace()
+                                && crate::ui::display_width(ch.encode_utf8(&mut encoded)) > 0
+                        })
+                    })
+                    .unwrap_or_default();
+                terminal.set_manual_label(description.to_string());
+            }
+        }
+        Ok(())
     }
 
     fn custom_command_env(&self) -> (Vec<(String, String)>, Option<std::path::PathBuf>) {
