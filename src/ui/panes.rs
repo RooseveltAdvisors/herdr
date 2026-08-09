@@ -1055,8 +1055,7 @@ mod tests {
     use super::*;
     use crate::layout::PaneId;
     use crate::selection::Selection;
-    use crate::terminal::TerminalRuntime;
-    use crate::terminal::TerminalState;
+    use crate::terminal::{TerminalId, TerminalRuntime, TerminalRuntimeRegistry, TerminalState};
     use crate::workspace::Workspace;
 
     fn render_view_pane_borders(app: &AppState, ws: &Workspace, frame: &mut Frame) {
@@ -1097,6 +1096,58 @@ mod tests {
 
         assert_eq!(title, " 1 模块… ");
         assert!(display_width(title.as_str()) <= 10);
+    }
+
+    fn rendered_popup_title(manual_label: Option<&str>) -> String {
+        let mut app = AppState::test_new();
+        app.mode = Mode::Terminal;
+        app.view.terminal_area = Rect::new(0, 0, 80, 24);
+
+        let pane_id = PaneId::alloc();
+        let terminal_id = TerminalId::alloc();
+        let mut terminal_state = TerminalState::new(terminal_id.clone(), "/popup".into());
+        if let Some(label) = manual_label {
+            terminal_state.set_manual_label(label.to_string());
+        }
+        app.terminals.insert(terminal_id.clone(), terminal_state);
+        app.popup_pane = Some(crate::app::state::PopupPaneState {
+            pane_id,
+            terminal_id: terminal_id.clone(),
+            width: None,
+            height: None,
+            retained_key: None,
+            return_focus: None,
+        });
+
+        let (_, inner) = popup_pane_rects(&app, app.view.terminal_area).unwrap();
+        let mut terminal_runtimes = TerminalRuntimeRegistry::new();
+        terminal_runtimes.insert(
+            terminal_id,
+            TerminalRuntime::test_with_screen_bytes(inner.width, inner.height, b""),
+        );
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(
+            app.view.terminal_area.width,
+            app.view.terminal_area.height,
+        ))
+        .unwrap();
+        terminal
+            .draw(|frame| {
+                render_popup_pane(&app, &terminal_runtimes, frame, app.view.terminal_area)
+            })
+            .unwrap();
+
+        let (outer, _) = popup_pane_rects(&app, app.view.terminal_area).unwrap();
+        let buffer = terminal.backend().buffer();
+        (outer.x..outer.x + outer.width)
+            .map(|x| buffer[(x, outer.y)].symbol())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn popup_renderer_uses_custom_label_and_generic_fallback() {
+        assert!(rendered_popup_title(Some(" quota ")).contains(" quota "));
+        assert!(rendered_popup_title(Some("   ")).contains(" popup "));
+        assert!(rendered_popup_title(None).contains(" popup "));
     }
 
     #[test]

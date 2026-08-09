@@ -1420,7 +1420,7 @@ mod tests {
             label: "ctrl+alt+g".into(),
             command: "sleep 1".into(),
             action: crate::config::CustomCommandAction::Popup,
-            description: None,
+            description: Some(" quota ".into()),
             width: Some(crate::popup_size::PopupSize::Cells(60)),
             height: Some(crate::popup_size::PopupSize::Cells(12)),
         }];
@@ -1439,6 +1439,11 @@ mod tests {
         assert_eq!(app.state.workspaces[0].tabs[0].layout.pane_count(), 1);
         assert!(!app.state.workspaces[0].tabs[0].zoomed);
         assert_eq!(app.state.mode, Mode::Terminal);
+        let terminal_id = &app.state.popup_pane.as_ref().unwrap().terminal_id;
+        assert_eq!(
+            app.state.terminals[terminal_id].manual_label.as_deref(),
+            Some("quota")
+        );
         let snapshot = crate::persist::capture(
             &app.state.workspaces,
             &app.state.terminals,

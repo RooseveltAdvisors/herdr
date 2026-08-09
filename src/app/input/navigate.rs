@@ -877,7 +877,13 @@ impl App {
                 width: binding.width,
                 height: binding.height,
             },
-        )
+        )?;
+        if let Some(popup) = self.state.popup_pane.as_ref() {
+            if let Some(terminal) = self.state.terminals.get_mut(&popup.terminal_id) {
+                terminal.set_manual_label(binding.description.clone().unwrap_or_default());
+            }
+        }
+        Ok(())
     }
 
     fn custom_command_env(&self) -> (Vec<(String, String)>, Option<std::path::PathBuf>) {
