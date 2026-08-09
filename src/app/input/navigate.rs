@@ -880,7 +880,13 @@ impl App {
         )?;
         if let Some(popup) = self.state.popup_pane.as_ref() {
             if let Some(terminal) = self.state.terminals.get_mut(&popup.terminal_id) {
-                terminal.set_manual_label(binding.description.clone().unwrap_or_default());
+                let description = binding
+                    .description
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|description| crate::ui::display_width(description) > 0)
+                    .unwrap_or_default();
+                terminal.set_manual_label(description.to_string());
             }
         }
         Ok(())

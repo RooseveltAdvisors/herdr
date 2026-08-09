@@ -1465,6 +1465,33 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn direct_custom_popup_command_uses_fallback_for_zero_width_description() {
+        let mut app = app_with_spawned_workspace();
+
+        app.state.keybinds.custom_commands = vec![crate::config::CustomCommandKeybind {
+            bindings: crate::config::ActionKeybinds::direct("ctrl+alt+g"),
+            label: "ctrl+alt+g".into(),
+            command: "sleep 1".into(),
+            action: crate::config::CustomCommandAction::Popup,
+            description: Some("\u{200b}".into()),
+            width: None,
+            height: None,
+        }];
+
+        app.handle_terminal_key(TerminalKey::new(
+            KeyCode::Char('g'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        ))
+        .await;
+
+        let terminal_id = &app.state.popup_pane.as_ref().unwrap().terminal_id;
+        assert_eq!(app.state.terminals[terminal_id].manual_label, None);
+
+        shutdown_test_runtimes(&mut app);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn direct_custom_popup_command_closes_after_exit() {
         let mut app = app_with_spawned_workspace();
         let focused_pane = app.state.workspaces[0].focused_pane_id().unwrap();

@@ -22,6 +22,8 @@ mod tabs;
 mod text;
 mod widgets;
 
+pub(crate) use self::text::display_width;
+
 use self::dialogs::{
     render_confirm_close_overlay, render_new_linked_worktree_overlay,
     render_open_existing_worktree_overlay, render_remove_worktree_overlay, render_rename_overlay,
