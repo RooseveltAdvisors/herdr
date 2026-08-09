@@ -884,7 +884,13 @@ impl App {
                     .description
                     .as_deref()
                     .map(str::trim)
-                    .filter(|description| crate::ui::display_width(description) > 0)
+                    .filter(|description| {
+                        description.chars().any(|ch| {
+                            let mut encoded = [0; 4];
+                            !ch.is_whitespace()
+                                && crate::ui::display_width(ch.encode_utf8(&mut encoded)) > 0
+                        })
+                    })
                     .unwrap_or_default();
                 terminal.set_manual_label(description.to_string());
             }
